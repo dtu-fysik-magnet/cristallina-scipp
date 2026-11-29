@@ -64,23 +64,24 @@ save(fig, "series_energy")
 
 # --8<-- [start:field]
 field = cat.series(["field 0deg", "field 15deg"], **reduce)["summary"]
+field.coords["field_z"] = field.coords["field"].fields.z  # B is a vector in the magnet's frame; here the vertical part
 for angle in (0.0, 15.0):
     one = field[field.coords["field_angle"] == sc.scalar(angle, unit=None)]
-    slope = np.polyfit(one.coords["field"].values, one["center"].values, 1)[0]
+    slope = np.polyfit(one.coords["field_z"].values, one["center"].values, 1)[0]
     print(f"field angle {angle:4.1f} deg: peak moves {slope:.4f} deg/T")
 # --8<-- [end:field]
 slopes = {}
 for angle in (0.0, 15.0):
     one = field[field.coords["field_angle"] == sc.scalar(angle, unit=None)]
-    slopes[angle] = np.polyfit(one.coords["field"].values, one["center"].values, 1)[0]
+    slopes[angle] = np.polyfit(one.coords["field_z"].values, one["center"].values, 1)[0]
 text("series_field", *(f"field angle {a:4.1f} deg: peak moves {s:.4f} deg/T" for a, s in slopes.items()))
 
 fig, ax = plt.subplots(figsize=(5, 3.4), layout="constrained")
 for angle, marker in ((0.0, "o"), (15.0, "s")):
     one = field[field.coords["field_angle"] == sc.scalar(angle, unit=None)]
-    ax.errorbar(one.coords["field"].values, one["center"].values, yerr=np.sqrt(one["center"].variances),
+    ax.errorbar(one.coords["field_z"].values, one["center"].values, yerr=np.sqrt(one["center"].variances),
                 fmt=marker + "-", label=f"field angle {angle:g}°")
-ax.set(xlabel="field [T]", ylabel="fitted centre [deg]", title="reflection B peak position")
+ax.set(xlabel="vertical field [T]", ylabel="fitted centre [deg]", title="reflection B peak position")
 ax.legend()
 save(fig, "series_field")
 

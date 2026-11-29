@@ -11,7 +11,7 @@ from cristallina_scipp import testing
 def series_with_fields(fields):
     b = np.asarray(fields, dtype=float)
     coords = {"run": sc.arange("run", len(b), unit=None)}
-    coords |= {f"field_{c}": sc.array(dims=["run"], values=b[:, i], unit="T") for i, c in enumerate("xyz")}
+    coords["field"] = sc.vectors(dims=["run"], values=b, unit="T")
     summary = sc.Dataset({"integral": sc.ones(dims=["run"], shape=[len(b)])}, coords=coords)
     return sc.DataGroup({"summary": summary, "settings": sc.DataGroup({})})
 
@@ -25,6 +25,7 @@ def test_angles_in_and_out_of_the_plane():
     assert np.isclose(abs(tilt[4]), 90)
     assert np.isnan(angle[5]) and np.isnan(tilt[5])  # no field, no direction
     assert out["settings"]["field_angle_zero"] == "0 0 1" and out["settings"]["field_angle_90"] == "0 1 0"
+    assert np.allclose(out["summary"].coords["field_along_zero"].values, [2, s, 0, 0, 0, 0])  # signed, also at 0 T
 
 
 def test_toward_is_made_perpendicular_and_errors():
@@ -59,5 +60,6 @@ def test_catalogue_series_get_field_angles(tmp_path):
     s = out["summary"]
     assert np.allclose(s.coords["field_angle"].values, [0, 30, 60, 90], atol=1e-6)
     assert np.allclose(s.coords["field_tilt"].values, 0, atol=1e-6)
-    assert np.allclose(s.coords["field"].values, 0.6)
+    assert np.allclose(sc.norm(s.coords["field"]).values, 0.6)
+    assert np.allclose(s.coords["field_along_zero"].values, 0.6 * np.cos(np.radians([0, 30, 60, 90])), atol=1e-6)
     assert out["settings"]["field_angle_zero"] == "0 0 1"

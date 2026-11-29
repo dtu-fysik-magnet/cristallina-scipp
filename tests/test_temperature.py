@@ -59,6 +59,7 @@ def test_series_keep_readings_per_step_and_their_statistics(tmp_path):
     assert np.isclose(stats["statistic", sc.scalar("std")].values[0], np.linspace(2.0, 2.4, 41).std())
     assert np.isnan(stats["statistic", sc.scalar("max")].values[1])
     assert np.allclose(out["readings"]["field"]["statistic", sc.scalar("std")].values, 0)  # same names, any reading
+    assert out["readings"]["field"].dtype == sc.DType.vector3
     curve = out["curves"]["1"]
     assert np.allclose(curve.coords["temperature_sample"].values, np.linspace(2.0, 2.4, curve.sizes["step"]))
     assert out["settings"]["temperatures"] == "sample=8"
@@ -70,3 +71,13 @@ def test_series_keep_readings_per_step_and_their_statistics(tmp_path):
     (tmp_path / "experiment.toml").write_text(CATALOGUE.replace('sample = "8"', "sample = 8"))
     with pytest.raises(ValueError, match="temperatures.sample"):
         cs.Catalogue.load(tmp_path / "experiment.toml")
+
+
+def test_vector_statistics_are_per_component():
+    from cristallina_scipp.series import STATISTICS, _statistics
+
+    b = np.array([[0, 1, 2], [0, 3, 1], [np.nan] * 3])  # a step without a reading is left out
+    stats = dict(zip(STATISTICS, _statistics(b)))
+    assert np.allclose(stats["mean"], [0, 2, 1.5]) and np.allclose(stats["std"], [0, 1, 0.5])
+    assert np.allclose(stats["min"], [0, 1, 1]) and np.allclose(stats["max"], [0, 3, 2])  # corners, not readings
+    assert np.isnan(_statistics(np.full((2, 3), np.nan))).all() and _statistics(np.full(2, np.nan)).shape == (4,)

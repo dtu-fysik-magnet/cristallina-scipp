@@ -112,7 +112,7 @@ def test_field_series_over_groups(catalogue):
     s = out["summary"]
     assert list(s.coords["run"].values) == [70, 71, 72, 73]
     assert list(s.coords["field_angle"].values) == [0.0, 0.0, 5.0, 5.0]
-    slope = np.polyfit(s.coords["field"].values, s["center"].values, 1)[0]
+    slope = np.polyfit(sc.norm(s.coords["field"]).values, s["center"].values, 1)[0]
     assert abs(slope - 0.02) < 0.006
     assert list(s.coords["roi"].values) == ["peak", "peak", "peak", "wide"]
     assert list(s.coords["roi_top"].values) == [38, 38, 38, 42]

@@ -16,7 +16,7 @@ def test_overview_lists_every_run_with_its_scan_and_metadata(cat):
     assert list(table.index) == [45, *range(60, 69), *range(70, 80)]
     assert table.loc[79, "status"] == "no scan.json"
     row = table.loc[72]
-    assert (row["status"], row["scanned"], row["steps"], row["field"]) == ("ok", "SARES31-GPS:ROTTHETA", 41, 2.0)
+    assert (row["status"], row["scanned"], row["steps"], row["field_norm"]) == ("ok", "SARES31-GPS:ROTTHETA", 41, 2.0)
     assert table.loc[45, "unit"] == "eV" and table.loc[64, "photon_energy"] == pytest.approx(7.511)
 
 

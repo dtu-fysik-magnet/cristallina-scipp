@@ -33,7 +33,7 @@ def test_split_series_in_reciprocal_space(cat, tmp_path):
     out = cat.split_series("split vs field", reflection=(2, 0, 0), toward=(0, 0, 1),
                            bins={"strain": 16, "tilt_1": 16, "tilt_2": 16}, **KW)
     s = out["summary"]
-    assert list(s.coords["field"].values) == [0.0, 3.0]
+    assert list(sc.norm(s.coords["field"]).values) == [0.0, 3.0]
     assert list(s["split"].values) == [False, True]
     at3 = s["run", 1]
     assert within(at3["separation_strain"].data, 0.003) and within(at3["separation_tilt_1"].data, 0.15)

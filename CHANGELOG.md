@@ -15,8 +15,10 @@ in an existing notebook or catalogue.
   `[[geometry]]` entry covers.
 - `cristallina-catalogue setup --python`: the interpreter the hook checks pushes with, which every member must be
   able to run; `setup` refuses one that cannot import cristallina-scipp.
-- Template notebook: `FIELD_COORD` chooses the field series' x axis; `field` is |B|, `field_z` keeps the sign in
-  vertical-field mode. The catalogue how-to shows the field along any direction from `field_x`, `_y`, `_z`.
+- Template notebook: `FIELD_DIRECTION` chooses the field series' x axis, the signed field along that direction,
+  which the saved series records. The catalogue how-to shows |B|, projections and components of the field vector.
+- `add_field_angles`, and so catalogue series whose samples give `field_angle_zero`, add `field_along_zero`: the
+  signed field along that direction (T).
 - `cristallina_scipp.__version__`; the template notebook prints it.
 - Temperatures: every series and the run overview read the dilution fridge's LakeShore channels
   (`SARES31-DIL-LS1:<channel>_KELVIN`), as `temperature_<channel>` (K), plus `temperature_setpoint`. A catalogue's
@@ -26,6 +28,11 @@ in an existing notebook or catalogue.
 
 ### Changed
 
+- `field` is the measured B as a scipp `vector3` (T, magnet frame) on series summaries and curves and in
+  `readings`, replacing `field_x`, `field_y`, `field_z` and the |B| `field`. **In an existing notebook:**
+  `sc.norm(s.coords["field"])` for |B|, `s.coords["field"].fields.z` for a component,
+  `sc.dot(s.coords["field"], sc.vector([0, 0, 1]))` for the field along a direction. In `readings`, a vector's
+  min and max are per component. The run overview keeps `field_x`, `field_y`, `field_z` and calls |B| `field_norm`.
 - Template notebook: the setup cell checks that the configured groups and fluorescence run exist, listing the
   catalogue's groups if not. Every later section runs on its own, in any order: series are reduced once and reused,
   and sections 3 and 4 save their own results (section 6 now shows what a saved file records). Copies of the old

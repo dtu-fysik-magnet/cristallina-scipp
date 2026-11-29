@@ -27,7 +27,7 @@ detector calibration.
 [`series`][cristallina_scipp.catalogue.Catalogue.series] reduces every run of a group to its ROI curve, normalised
 by I0 per step, and measures that curve three ways: a background-subtracted `integral`, a one-peak fit (`center`,
 `fwhm`, `height`, `area`) and moments (`centroid`, `moment_fwhm`). The run metadata (undulator and monochromator
-energy, field components and magnitude, attenuator transmission, the LakeShore temperatures) and the group's labels
+energy, the field vector, attenuator transmission, the LakeShore temperatures) and the group's labels
 become coordinates along `run`.
 
 ```python
