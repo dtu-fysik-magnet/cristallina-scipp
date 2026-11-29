@@ -17,6 +17,10 @@ import scipp as sc
 from . import channels
 
 
+class NoBeam(ValueError):
+    """No step of a run has a pulse in every detector read: there is nothing to reduce."""
+
+
 @dataclass
 class ROI:
     """Rectangular region of interest, as `cristallina.utils.ROI`.
@@ -234,7 +238,7 @@ def reduce_scan(
 
     shapes = {np.shape(im) for im in images if im is not None}
     if not shapes:
-        raise ValueError(f"{getattr(scan, 'fname', 'scan')}: no step has a pulse in both {' and '.join(names)}")
+        raise NoBeam(f"{getattr(scan, 'fname', 'scan')}: no step has a pulse in both {' and '.join(names)}")
     (shape,) = shapes
     values = np.stack([np.full(shape, np.nan) if im is None else im for im in images])
     _, ny, nx = values.shape

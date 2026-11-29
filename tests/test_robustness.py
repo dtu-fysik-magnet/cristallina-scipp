@@ -56,3 +56,29 @@ def test_a_step_without_pulses_is_left_out_not_fatal(tmp_path):
     s = out["summary"]
     assert np.isfinite(s["integral"].values[0]) and np.isfinite(s["center"].values[0])
     assert np.isnan(out["curves"]["55"].values[5])  # the stored curve keeps the step
+
+
+def drop_beam(path, steps):
+    """The I0 detector records other pulses than the JF in these steps: none match."""
+    for i in steps:
+        with h5py.File(next((path.parents[1] / "data").glob(f"acq{i + 1:04}.{channels.JF_I0}.h5")), "r+") as f:
+            f[f"data/{channels.JF_I0}/pulse_id"][...] += 10**6
+
+
+@pytest.mark.parametrize("kw", [KW, dict(cutoff=7.0, i0_cutoff=2.5)])  # with and without photon counts
+def test_runs_with_little_or_no_beam_do_not_stop_the_series(tmp_path, kw):
+    paths = {run: testing.rocking_scan(tmp_path / str(run), run=run, seed=run) for run in (55, 56, 57)}
+    steps = len(SFScanInfo(str(paths[56])))
+    drop_beam(paths[56], range(5, steps))  # five usable steps: too few for n_edge = 3
+    drop_beam(paths[57], range(steps))     # no beam at all
+    scans = {run: SFScanInfo(str(p)) for run, p in paths.items()}
+    with pytest.warns(UserWarning) as caught:
+        out = cs.run_series(scans, channels.JF, channels.JF_I0, roi=PEAK, **kw)
+    messages = " | ".join(str(w.message) for w in caught)
+    assert "run 56: 5 usable steps are too few for n_edge=3" in messages and "run 57 left out" in messages
+    s = out["summary"]
+    assert list(s.coords["run"].values) == [55, 56]
+    assert np.isfinite(s["integral"].values[0]) and np.isnan(s["integral"].values[1]) and np.isnan(s["center"].values[1])
+    assert "56" in out["curves"] and "57" not in out["curves"]
+    with pytest.raises(cs.load.NoBeam, match="no run of the series"), pytest.warns(UserWarning):
+        cs.run_series({57: scans[57]}, channels.JF, channels.JF_I0, roi=PEAK, **kw)

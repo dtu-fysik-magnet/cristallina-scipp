@@ -35,6 +35,10 @@ in an existing notebook or catalogue.
 - `[temperatures]` names must be plain identifiers other than `setpoint`, and one channel gets one name.
 - Template notebook: `TEMPERATURE = None` (the default) takes the catalogue's first `[temperatures]` name, since a
   named channel has no `temperature_<channel>`; a thermometer the series lacks is an error listing those it has.
+- A run with too few usable steps for the background (fewer than `2 × n_edge + 1`, e.g. the beam was lost for most
+  of it) gets NaN measures and a warning instead of stopping the whole series; its curve and readings are kept. A
+  run with no beam at all is left out of `run_series` and `split_series` with a warning (`reduce_scan` raises
+  `NoBeam`, a `ValueError`, for it); a series where no run has beam is an error.
 - `field` is the measured B as a scipp `vector3` (T, magnet frame) on series summaries and curves and in
   `readings`, replacing `field_x`, `field_y`, `field_z` and the |B| `field`. **In an existing notebook:**
   `sc.norm(s.coords["field"])` for |B|, `s.coords["field"].fields.z` for a component,
