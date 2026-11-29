@@ -68,6 +68,8 @@ import cristallina_scipp as cs
 from cristallina_scipp import channels
 from cristallina_scipp.corrections import correct_absorption, correct_transmission, fluorescence_yield
 
+print("cristallina-scipp", cs.__version__)  # recorded in every saved series too
+
 if SYNTHETIC:
     import tempfile
 

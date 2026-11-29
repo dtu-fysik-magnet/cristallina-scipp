@@ -21,7 +21,7 @@ def pixel_hkl(stack, sample, detector, energy, offset=0.0) -> sc.DataArray:
     """Add per-pixel `h`, `k`, `l` coords (dims `step, y, x`) to a stack.
 
     `stack` is from [`reduce_scan`][cristallina_scipp.reduce_scan]; its `readback`
-    is taken as the sample angle `alpha` (plus `offset`), as in
+    (any angle unit) is taken as the sample angle `alpha` (plus `offset`, degrees), as in
     `cristallina.rsm.RSM`. `energy` in eV; `detector` already moved to
     its 2theta (`detector.move_angles(gamma=tth)`).
     """
@@ -32,7 +32,10 @@ def pixel_hkl(stack, sample, detector, energy, offset=0.0) -> sc.DataArray:
     roi = [int(x[0]), int(x[-1]) + 1, int(y[0]), int(y[-1]) + 1]  # [xmin, xmax, ymin, ymax]
     sample = copy(sample)
     hkl = []
-    for alpha in stack.coords["readback"].values:
+    readback = stack.coords["readback"]
+    if readback.unit is None:
+        raise ValueError("the readback has no unit; pass readback_unit='deg' to reduce_scan if it is an angle")
+    for alpha in readback.to(unit="deg", dtype="float64").values:  # an error unless it is an angle
         sample.rotate_sample(alpha=alpha + offset)
         hkl.append(crsm.Experiment(sample, detector, energy).ROI_hkl(roi))
     hkl = np.stack(hkl, axis=1)  # (3, step, y, x)

@@ -764,7 +764,7 @@ requires-dist = [
     { name = "lmfit" },
     { name = "mkdocstrings-python", marker = "extra == 'docs'" },
     { name = "numba" },
-    { name = "numpy" },
+    { name = "numpy", specifier = ">=2.0" },
     { name = "pandas" },
     { name = "plopp" },
     { name = "pytest", marker = "extra == 'test'" },

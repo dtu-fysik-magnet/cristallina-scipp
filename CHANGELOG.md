@@ -13,6 +13,7 @@ in an existing notebook or catalogue.
 
 - Template notebook: `FIELD_COORD` chooses the field series' x axis; `field` is |B|, `field_z` keeps the sign in
   vertical-field mode. The catalogue how-to shows the field along any direction from `field_x`, `_y`, `_z`.
+- `cristallina_scipp.__version__`; the template notebook prints it.
 - Temperatures: every series and the run overview read the dilution fridge's LakeShore channels
   (`SARES31-DIL-LS1:<channel>_KELVIN`), as `temperature_<channel>` (K), plus `temperature_setpoint`. A catalogue's
   `[temperatures]` section names channels for that beamtime's wiring (`sample = "8"` gives `temperature_sample`).
@@ -21,6 +22,7 @@ in an existing notebook or catalogue.
 
 ### Changed
 
+- `numpy>=2.0` is required (`np.trapezoid`).
 - Every catalogue group needs a `roi`; write `roi = "full"` for the whole detector. A misspelt key (`rio = "A"`)
   used to become a label and sum the whole detector without a word. **In an existing catalogue:** add
   `roi = "full"` to groups that had no `roi`.
@@ -36,6 +38,11 @@ in an existing notebook or catalogue.
 
 ### Fixed
 
+- `pixel_energies` reads frames in batches (`batch_size`), so memory no longer grows with the number of pulses
+  (1000 pulses of the Jungfrau 1.5M took about 13 GB); `bins` may be in any energy unit.
+- `fit_peaks` gives points with zero counts the smallest variance in the curve instead of zero weight, which biased
+  fits in low-count tails.
+- `rsm.pixel_hkl` converts the readback to degrees and refuses one without an angle unit, instead of assuming degrees.
 - Run series give NaN fit values, with a warning saying why, for a run without a peak: a fit narrower than the scan
   step, a height within 3 errors, or a centre on the scan's edge. On noise, the fit used to latch onto one point and
   look like a real result.

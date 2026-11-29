@@ -341,34 +341,39 @@ def roi_intensities(da, rois) -> sc.DataArray:
     return out
 
 
-def pixel_energies(scan, step, detector=channels.JF, threshold=2.5, bins=None) -> sc.DataArray:
+def pixel_energies(scan, step, detector=channels.JF, threshold=2.5, bins=None, batch_size=100) -> sc.DataArray:
     """Histogram of the energies of the pixels hit in one or more steps, over every pulse.
 
     The fluorescence line, the elastic line (at the incident energy) and the
     noise peak show up as separate peaks, so this is how to choose the
     `cutoff` and `upper_cutoff` windows of
     [`reduce_scan`][cristallina_scipp.reduce_scan]: compare a step below an
-    absorption edge with one above it. It reads whole steps, so pick a few.
+    absorption edge with one above it. Frames are read `batch_size` pulses at
+    a time, so memory does not grow with the number of pulses.
 
     Args:
         scan: An `SFScanInfo`.
         step: Step index, or several (e.g. `range(5)`), histogrammed together.
         detector: Jungfrau channel (values in keV).
         threshold: Pixel values at or below this (keV) are not counted as hits.
-        bins: Bin edges (a Variable in keV along `energy`) or a number of bins
+        bins: Bin edges (a Variable along `energy`) or a number of bins
             from `threshold` to 10 keV; 150 by default.
+        batch_size: Pulses per read.
 
     Returns:
-        Hits per energy bin, with an `energy` bin-edge coordinate.
+        Hits per energy bin, with an `energy` bin-edge coordinate (keV).
     """
-    values = []
-    for i in [step] if isinstance(step, (int, np.integer)) else step:
-        with _open(scan, i) as data:
-            v = np.asarray(data[detector].data, dtype=float).ravel()
-        values.append(v[v > threshold])
-    hits = np.concatenate(values)
     if bins is None or isinstance(bins, int):
         bins = sc.linspace("energy", threshold, 10.0, (bins or 150) + 1, unit="keV")
-    counts = sc.DataArray(sc.ones(dims=["hit"], shape=[hits.size], unit="counts"),
-                          coords={"energy": sc.array(dims=["hit"], values=hits, unit="keV")})
-    return counts.hist(energy=bins)
+    edges = bins.to(unit="keV", dtype="float64").values
+    counts = np.zeros(edges.size - 1)
+    for i in [step] if isinstance(step, (int, np.integer)) else step:
+        with _open(scan, i) as data:
+            ch = data[detector]
+            if ch.nvalid == 0:
+                continue
+            for _, batch in ch.in_batches(batch_size):
+                v = np.asarray(batch).ravel()
+                counts += np.histogram(v[v > threshold], bins=edges)[0]
+    return sc.DataArray(sc.array(dims=["energy"], values=counts, unit="counts"),
+                        coords={"energy": bins.to(unit="keV", dtype="float64")})

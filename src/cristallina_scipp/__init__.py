@@ -4,8 +4,12 @@ from . import channels
 from .catalogue import Catalogue
 from .load import ROI, channel, crop, pixel_energies, reduce_scan, roi_intensities, scan_means, step, to_photons
 from .series import add_field_angles, run_metadata, run_overview, run_readings, run_series, scan_state, split_series
+from .series import _version
+
+__version__ = _version()  # of the installed package, e.g. "0.1.1.dev3+gabc1234" between releases
 
 __all__ = [
+    "__version__",
     "ROI", 
     "Catalogue", 
     "channels", 

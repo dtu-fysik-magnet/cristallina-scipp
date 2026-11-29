@@ -36,7 +36,8 @@ def fit_peaks(da, n=1, shape="lorentzian", prominence=0.05, distance=5, coord=No
 
     Peaks are seeded from `scipy.signal.find_peaks` (the `n` highest that
     pass the `prominence`, a fraction of the maximum, and `distance`, in points). The fit uses
-    lmfit, weighted by `1/sigma` when `da` has variances.
+    lmfit, weighted by `1/sigma` when `da` has variances; points with zero
+    variance (no counts) get the smallest variance in the curve, not zero weight.
 
     Args:
         da: 1-D DataArray, e.g. a rocking curve from
@@ -60,9 +61,15 @@ def fit_peaks(da, n=1, shape="lorentzian", prominence=0.05, distance=5, coord=No
     coord = coord or dim
     x = da.coords[coord].values.astype(float)
     y = da.values.astype(float)
-    weights = 1 / np.sqrt(da.variances) if da.variances is not None else None
-    if weights is not None:
-        weights = np.where(np.isfinite(weights), weights, 0.0)
+    weights = None
+    if da.variances is not None:
+        # A point with zero counts has zero Poisson variance; weighting it by 1/0 -> 0 would drop the
+        # empty tails and bias the fit. Give it the smallest variance in the curve, about that of one count.
+        # ponytail: approximate at low counts; split.py's Poisson deviance is exact.
+        var = np.asarray(da.variances, dtype=float)
+        positive = var[np.isfinite(var) & (var > 0)]
+        var = np.where(var > 0, var, positive.min() if positive.size else 1.0)
+        weights = np.where(np.isfinite(var), 1 / np.sqrt(var), 0.0)
 
     found, _ = find_peaks(y, prominence=prominence * np.nanmax(y), distance=distance)
     found = found[np.argsort(y[found])[::-1]][:n] if found.size else np.array([np.nanargmax(y)])
