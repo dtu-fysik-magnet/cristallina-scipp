@@ -124,6 +124,36 @@ pp.plot({s: stats["statistic", sc.scalar(s)] for s in ("min", "mean", "max")})
 
 The run overview reads only the first and last steps, to stay quick.
 
+### Experiments with different wiring
+
+One catalogue has one `[temperatures]` mapping, so an experiment with different wiring gets its own catalogue. Give
+the thermometers the same names in both (say `sample = "8"` in one and `sample = "B"` in the other), and series from
+either have the same `temperature_sample` coordinate; each records its mapping in `settings["temperatures"]`.
+
+To put two experiments' series together, keep the coordinates they share (a channel recorded in only one experiment
+is dropped) and say which experiment each run came from, since run numbers start again at 1:
+
+```python
+import scipp as sc
+
+series = {"march": cat_march.series("energy 0T", **REDUCE), "next": cat_next.series("energy 0T", **REDUCE)}
+parts = {name: s["summary"] for name, s in series.items()}
+shared = set.intersection(*(set(p.coords) for p in parts.values()))
+both = sc.concat([p.drop_coords(sorted(set(p.coords) - shared))
+                  .assign_coords(experiment=sc.array(dims=["run"], values=[name] * p.sizes["run"]))
+                  for name, p in parts.items()], "run")
+```
+
+For the readings' statistics, the readings themselves are what differ, so keep the shared ones:
+
+```python
+readings = {name: s["readings"] for name, s in series.items()}
+names = sorted(set.intersection(*(set(r) for r in readings.values())))
+both_readings = sc.concat([sc.Dataset({n: r[n] for n in names})
+                           .assign_coords(experiment=sc.array(dims=["run"], values=[name] * r.sizes["run"]))
+                           for name, r in readings.items()], "run")
+```
+
 Which thermometer is on which channel depends on the wiring, which changes between beamtimes; ask the beamline staff
 at the start and name the ones that matter:
 
