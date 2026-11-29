@@ -101,7 +101,7 @@ text("split_series", sc.Dataset({k: s[k] for k in ("delta_bic", "split", "separa
      .drop_coords([c for c in s.coords if c not in ("run", "field")]))
 
 fig, axs = plt.subplots(1, 2, figsize=(9, 3.4), layout="constrained")
-b = s.coords["field"].values
+b = sc.norm(s.coords["field"]).values  # |B|
 for ax, name, scale, label in ((axs[0], "separation_strain", 100, "strain separation [%]"),
                                (axs[1], "separation_tilt_1", 1, "tilt₁ separation [deg]")):
     ok = s["split"].values

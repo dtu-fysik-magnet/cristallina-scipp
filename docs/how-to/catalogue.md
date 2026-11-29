@@ -119,19 +119,26 @@ on how the sample was mounted, so note it in a comment. In the Cristallina-Q vec
 from vertical, and `field_angle` measures that tilt directly.
 
 `field_angle` is the angle of B from `field_angle_zero` towards `field_angle_90`, signed, and `field_tilt` the angle
-of B out of that plane; both are NaN for fields below 0.01 T. Don't also give the groups a `field_angle` label: the
+of B out of that plane; both are NaN for fields below 0.01 T. `field_along_zero` is the signed field along
+`field_angle_zero` (T), the x axis for most field series. Don't also give the groups a `field_angle` label: the
 measured one takes that name. For a series built without a catalogue, use
 [`add_field_angles`][cristallina_scipp.series.add_field_angles].
 
-The series' `field` is the magnitude |B|, so it does not tell +1 T from −1 T. Every series also keeps the measured
-components `field_x`, `field_y` and `field_z` (run means in the summary, every step on the curves), so the field
-along whichever direction matters for your sample is one line, e.g. along its c-axis given in the magnet's frame:
+The series' `field` is the measured B as a scipp `vector3` in the magnet's frame (the run mean in the summary,
+every step on the curves). Plots need a number, so take its magnitude or the field along a direction:
 
 ```python
 s = series["summary"]
-n = np.array([0, 0, 1]) / np.linalg.norm([0, 0, 1])      # e.g. the sample's c-axis, in the magnet frame
-b_along = n[0] * s.coords["field_x"] + n[1] * s.coords["field_y"] + n[2] * s.coords["field_z"]
+b = sc.norm(s.coords["field"])                            # |B|: does not tell +1 T from −1 T
+n = sc.vector([0, 0, 1]) / sc.norm(sc.vector([0, 0, 1]))  # e.g. the sample's c-axis, in the magnet frame
+b_along = sc.dot(s.coords["field"], n)                    # signed
+b_z = s.coords["field"].fields.z                          # one component
 ```
+
+In `series["readings"]["field"]`, the `min` and `max` are per component: the corners of the box B stayed inside
+during the run, not fields it had. For the range of |B| or of a projection, use the curves' per-step `field`, e.g.
+`sc.dot(series["curves"]["72"].coords["field"], n).max()`. The run overview, a pandas table, has the columns
+`field_x`, `field_y`, `field_z` and `field_norm` instead.
 
 ## Temperatures
 

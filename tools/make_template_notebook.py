@@ -52,7 +52,7 @@ REDUCE = dict(
 ENERGY_GROUP = "energy 0T"                     # catalogue group(s) of the energy series
 ENERGY_COORD = "photon_energy"                 # which energy the fluorescence scan's readback follows
 FIELD_GROUPS = ["field 0deg", "field 15deg"]   # groups combined in the field series
-FIELD_COORD = "field"   # x axis of the field series: "field" is |B|; "field_z" keeps the sign in vertical-field mode
+FIELD_DIRECTION = (0, 0, 1)   # x axis of the field series: B along this direction (magnet x, y, z), signed
 TEMPERATURE = "temperature_A"   # thermometer: temperature_<LakeShore channel>, or a name from the catalogue's [temperatures]
 TEMPERATURE_TOLERANCE = 0.005   # K: flag runs whose temperature moved more than this
 FLUORESCENCE = dict(
@@ -128,7 +128,7 @@ the raw folder, and runs whose files lack expected PVs.
 
 code(r"""
 overview = cat.overview()  # or cat.overview(runs=range(first, last + 1))
-columns = ["status", "scanned", "unit", "start", "stop", "steps", "photon_energy", "field", "transmission", TEMPERATURE,
+columns = ["status", "scanned", "unit", "start", "stop", "steps", "photon_energy", "field_norm", "transmission", TEMPERATURE,
            "group"]
 overview[[c for c in columns if c in overview]]
 """)
@@ -202,20 +202,26 @@ md(r"""
 ## 4. Field series
 
 Several groups combine into one series; each run keeps its group's labels (here `field_angle`), and a run listed in
-two of the groups is an error.
+two of the groups is an error. The field is the measured B, a vector in the magnet's frame; the plot uses its
+component along `FIELD_DIRECTION`, which keeps the sign, and the saved series records that direction. When the
+catalogue's samples give `field_angle_zero`, the series already has the field along it as `field_along_zero`.
 """)
 
 code(r"""
 field = series(*FIELD_GROUPS)
 fs = field["summary"]
+n = sc.vector(FIELD_DIRECTION) / sc.norm(sc.vector(FIELD_DIRECTION))
+fs.coords["field_along"] = sc.dot(fs.coords["field"], n)  # field is B, a vector in the magnet's frame
+field["settings"]["field_along"] = " ".join(f"{x:g}" for x in FIELD_DIRECTION)  # saved with the series
 save(" + ".join(FIELD_GROUPS), field)
 
 fig, ax = plt.subplots(figsize=(6, 3.8), layout="constrained")
 for group in FIELD_GROUPS:
     one = fs[fs.coords["group"] == sc.scalar(group, unit=None)]
-    ax.errorbar(one.coords[FIELD_COORD].values, one["center"].values, yerr=np.sqrt(one["center"].variances),
+    ax.errorbar(one.coords["field_along"].values, one["center"].values, yerr=np.sqrt(one["center"].variances),
                 fmt="o-", label=group)
-ax.set(xlabel=f"{FIELD_COORD} [{fs.coords[FIELD_COORD].unit}]", ylabel=f"fitted centre [{fs['center'].unit}]", title="peak position")
+ax.set(xlabel=f"B along {FIELD_DIRECTION} [{fs.coords['field_along'].unit}]", ylabel=f"fitted centre [{fs['center'].unit}]",
+       title="peak position")
 ax.legend();
 """)
 

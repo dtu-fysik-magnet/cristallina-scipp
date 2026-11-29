@@ -51,8 +51,8 @@ def run_readings(scan, temperatures=None, steps=None) -> dict[str, sc.Variable]:
 
     Returns:
         Variables along `step`: `photon_energy` (undulator, keV), `mono_energy`
-            (eV), `field_x`, `field_y`, `field_z` and their magnitude `field` (T),
-            the front-end and experiment attenuator transmissions
+            (eV), `field`, the magnet's B as a `vector3` (T) in its own x, y, z
+            frame (`sc.norm` gives |B|, `sc.dot` the field along a direction), the front-end and experiment attenuator transmissions
             `transmission_fe` and `transmission_exp` (`channels.ATTENUATORS`)
             and their product `transmission` (compare with the run table's
             "Transm FE" × "Transm EXP"), and for each thermometer
@@ -78,9 +78,10 @@ def run_readings(scan, temperatures=None, steps=None) -> dict[str, sc.Variable]:
             values.append([_mean(data, pv, warn=n == 0) for pv, _ in pvs.values()])
     out = {name: sc.array(dims=["step"], values=row, unit=unit)
            for (name, (_, unit)), row in zip(pvs.items(), np.transpose(values))}
-    out["field"] = sc.sqrt(out["field_x"] ** 2 + out["field_y"] ** 2 + out["field_z"] ** 2)
+    b = [out.pop(f"field_{axis}") for axis in "xyz"]
+    out["field"] = sc.vectors(dims=["step"], values=np.stack([v.values for v in b], axis=-1), unit="T")
     out["transmission"] = out["transmission_fe"] * out["transmission_exp"]
-    order = [*list(out)[:5], "field", "transmission_fe", "transmission_exp", "transmission"]
+    order = ["photon_energy", "mono_energy", "field", "transmission_fe", "transmission_exp", "transmission"]
     return {name: out[name] for name in dict.fromkeys([*order, *out])}
 
 
@@ -136,7 +137,8 @@ def run_overview(raw, runs=None, temperatures=None):
         A `pandas.DataFrame` indexed by run, with columns `status`, `scanned`
             (adjustable name), `unit`, `start`, `stop`, `steps`, and the
             `run_metadata` values in their units (`photon_energy` keV,
-            `mono_energy` eV, `field*` T, `transmission*`, `temperature_*` K).
+            `mono_energy` eV, `transmission*`, `temperature_*` K), with the field
+            as columns `field_x`, `field_y`, `field_z` and its magnitude `field_norm` (T).
     """
     import pandas as pd
     from sfdata import SFScanInfo
@@ -161,7 +163,9 @@ def run_overview(raw, runs=None, temperatures=None):
             with warnings.catch_warnings(record=True) as caught:
                 warnings.simplefilter("always")
                 meta = run_metadata(SFScanInfo(str(path)), temperatures, steps=(0, -1))
-            row |= {k: v.value for k, v in meta.items()}
+            b = meta.pop("field").value
+            row |= {k: v.value for k, v in meta.items()} | dict(zip(("field_x", "field_y", "field_z"), b))
+            row["field_norm"] = float(np.linalg.norm(b))
             if caught:
                 row["status"] = "missing PVs"
         except Exception as err:  # noqa: BLE001 -- an overview lists broken runs, it does not stop at them
@@ -306,9 +310,11 @@ def _summary(runs, measures, meta, labels, where):
     run = sc.array(dims=["run"], values=runs, unit=None)
     stats = {}
     for name in dict.fromkeys(k for m in meta for k in m):
-        unit = next(m[name].unit for m in meta if name in m)
-        rows = [_statistics(m[name].values) if name in m else [np.nan] * len(STATISTICS) for m in meta]
-        stats[name] = sc.array(dims=["run", "statistic"], values=rows, unit=unit)
+        some = next(m[name] for m in meta if name in m)
+        missing = np.full((len(STATISTICS), *some.values.shape[1:]), np.nan)
+        rows = np.stack([_statistics(m[name].values) if name in m else missing for m in meta])
+        array = sc.vectors if some.dtype == sc.DType.vector3 else sc.array
+        stats[name] = array(dims=["run", "statistic"], values=rows, unit=some.unit)
     readings = sc.Dataset(stats, coords={"run": run, "statistic": sc.array(dims=["statistic"], values=list(STATISTICS))})
     coords = {"run": run} | {name: readings[name].data["statistic", 0].copy() for name in stats}
     shared = set.intersection(*(set(labels.get(r, {})) for r in runs)) if labels else set()
@@ -324,11 +330,15 @@ def _summary(runs, measures, meta, labels, where):
 
 
 def _statistics(values):
-    """`STATISTICS` of one reading over a run's steps (NaN if never recorded)."""
+    """`STATISTICS` of one reading over a run's steps (NaN if never recorded).
+
+    A vector's (steps × 3) are per component, so its min and max are the corners of the box it stayed in.
+    """
     if np.all(np.isnan(values)):
-        return [np.nan] * len(STATISTICS)
-    lo, hi = np.nanmin(values), np.nanmax(values)
-    return [np.clip(np.nanmean(values), lo, hi), np.nanstd(values), lo, hi]  # clip: rounding can put the mean outside
+        return np.full((len(STATISTICS), *values.shape[1:]), np.nan)
+    lo, hi = np.nanmin(values, axis=0), np.nanmax(values, axis=0)
+    mean = np.clip(np.nanmean(values, axis=0), lo, hi)  # clip: rounding can put the mean outside
+    return np.stack([mean, np.nanstd(values, axis=0), lo, hi])
 
 
 def _names(temperatures):
@@ -433,7 +443,7 @@ def add_field_angles(series, zero, ninety, *, min_field=0.01) -> sc.DataGroup:
     """Field direction of every run, relative to the sample, from the measured field vector.
 
     `zero` and `ninety` are directions in the vector magnet's own x, y, z
-    frame (the frame of the `field_x`, `field_y`, `field_z` readbacks), not
+    frame (the frame of the `field` vector's x, y, z), not
     in the crystal's basis: the field direction at which the angle is 0°, and
     one at which it is +90°. If the sample's c axis lies along the magnet's z
     and its b axis along y, `zero=(0, 0, 1)` and `ninety=(0, 1, 0)` give the
@@ -443,21 +453,22 @@ def add_field_angles(series, zero, ninety, *, min_field=0.01) -> sc.DataGroup:
     With ẑ = `zero` and n̂ = `ninety` made perpendicular to it:
 
     - `field_angle` (deg) = atan2(B·n̂, B·ẑ), signed, in the plane of ẑ and n̂;
-    - `field_tilt` (deg): the angle of B out of that plane.
+    - `field_tilt` (deg): the angle of B out of that plane;
+    - `field_along_zero` (T) = B·ẑ, the signed field along `zero`.
 
-    Both are NaN where |B| < `min_field` (T), where the direction means
+    The angles are NaN where |B| < `min_field` (T), where the direction means
     nothing. `zero` and `ninety` may also be one vector per run, shape
     `(runs, 3)`, for series that combine samples mounted differently.
 
     Returns:
-        A copy of the series with the two coordinates added to `summary` and
+        A copy of the series with the three coordinates added to `summary` and
             the directions recorded in `settings`.
     """
     summary = series["summary"]
     if "field_angle" in summary.coords:
         raise ValueError("the series already has a field_angle coordinate (a catalogue label?); rename the label, "
                          "e.g. to nominal_field_angle")
-    b = np.stack([summary.coords[f"field_{c}"].to(unit="T").values for c in "xyz"], axis=-1)
+    b = summary.coords["field"].to(unit="T").values
     a = np.broadcast_to(np.asarray(zero, dtype=float), b.shape)
     t = np.broadcast_to(np.asarray(ninety, dtype=float), b.shape)
     a = a / np.linalg.norm(a, axis=-1, keepdims=True)
@@ -474,6 +485,7 @@ def add_field_angles(series, zero, ninety, *, min_field=0.01) -> sc.DataGroup:
     for name, values in (("field_angle", np.arctan2(bt, ba)), ("field_tilt", np.arctan2(bn, np.hypot(ba, bt)))):
         out["summary"].coords[name] = sc.array(dims=["run"], values=np.where(weak, np.nan, np.degrees(values)),
                                                unit="deg")
+    out["summary"].coords["field_along_zero"] = sc.array(dims=["run"], values=ba, unit="T")
     out["settings"] = series["settings"].copy()
     fmt = lambda v: "; ".join(" ".join(f"{x:g}" for x in row) for row in np.unique(np.atleast_2d(v), axis=0))  # noqa: E731
     out["settings"]["field_angle_zero"], out["settings"]["field_angle_90"] = fmt(zero), fmt(ninety)
