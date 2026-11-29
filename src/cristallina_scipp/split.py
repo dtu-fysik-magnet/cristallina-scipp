@@ -47,6 +47,21 @@ def _fwhm(sigma, gamma):
     return 0.5346 * fl + np.sqrt(0.2166 * fl**2 + fg**2)
 
 
+def _pseudo_voigt(x, sigma, gamma):
+    """Thompson-Cox-Hastings pseudo-Voigt: within about 1 % of the Voigt, at a fiftieth of the cost.
+
+    Only for ranking exploratory starts; every reported fit uses the exact Voigt.
+    """
+    fg, fl = _FWHM_PER_SIGMA * sigma, 2 * gamma
+    f = (fg**5 + 2.69269 * fg**4 * fl + 2.42843 * fg**3 * fl**2 + 4.47163 * fg**2 * fl**3 + 0.07842 * fg * fl**4
+         + fl**5) ** 0.2
+    r = fl / f
+    eta = 1.36603 * r - 0.47719 * r**2 + 0.11116 * r**3
+    hg, hl = f / _FWHM_PER_SIGMA, f / 2
+    gauss = np.exp(-0.5 * (x / hg) ** 2) / (hg * np.sqrt(2 * np.pi))
+    return eta * hl / np.pi / (x * x + hl * hl) + (1 - eta) * gauss
+
+
 class _Model:
     """Sum of `n` peaks, each a product of 1-D profiles along the axes, plus a planar background.
 
@@ -60,14 +75,16 @@ class _Model:
     (`k{j}`), as the beam's energy spread or divergence does on the detector.
     """
 
-    def __init__(self, points, n, shape, coupling):
-        self.points, self.n, self.shape = points, n, shape
+    def __init__(self, points, n, shape, coupling, approximate=False):
+        self.points, self.n, self.shape, self.approximate = points, n, shape, approximate
         self.coupling = coupling and len(points) > 1
         self.mid = [float(np.mean(x)) for x in points]
 
     def profile(self, k, x, p):
         sigma = p[f"sig{k}"] if self.shape != "lorentzian" else 0.0
         gamma = p[f"gam{k}"] if self.shape != "gaussian" else 0.0
+        if self.approximate and sigma > 0 and gamma > 0:
+            return _pseudo_voigt(x, sigma, gamma)
         return voigt_profile(x, sigma, gamma)
 
     def __call__(self, p, points=None):
@@ -303,6 +320,7 @@ def _compare(points, counts, scale, shape, coupling):
     fit1 = _fit(one, counts, scale, start)
 
     two = _Model(points, 2, shape, coupling)
+    explore = _Model(points, 2, shape, coupling, approximate=True)
     p1 = fit1.params.valuesdict()
     fwhm = [_fwhm(p1[f"sig{k}"], p1[f"gam{k}"]) for k in range(ndim)]
     # every start on a grid of separations (in units of the one-peak FWHM) runs briefly; the two
@@ -314,7 +332,7 @@ def _compare(points, counts, scale, shape, coupling):
             continue
         seed = dict(p1) | {f"s{k}": steps[k] * fwhm[k] for k in range(ndim)} | {"ratio": 0.5}
         seed |= {f"{w}{k}": 0.7 * p1[f"{w}{k}"] for k in range(ndim) for w in ("sig", "gam")}
-        trials.append(_fit(two, counts, scale, seed, max_nfev=EXPLORE * (len(seed) + 1)))
+        trials.append(_fit(explore, counts, scale, seed, max_nfev=EXPLORE * (len(seed) + 1)))
     trials.sort(key=lambda r: r.deviance)
     best = min((_fit(two, counts, scale, r.params) for r in trials[:2]), key=lambda r: r.deviance)
 

@@ -28,6 +28,9 @@ in an existing notebook or catalogue.
 
 ### Changed
 
+- `fit_split` ranks its exploratory two-peak starts with a pseudo-Voigt (within about 1 % of the Voigt) and converges
+  the best two with the exact Voigt as before, which makes Voigt split fits about 2.5 times faster. Results agree
+  with the previous ones to well within their errors.
 - A group label named like a coordinate the series makes from the runs (`field`, `photon_energy`, `transmission`,
   `temperature_*`, `scan`, `roi_*`, ...) or `group` is an error on load; a typed-in `field = 1.0` used to replace
   the measured field silently. `run_series` refuses such labels too, and `add_field_angles` also refuses existing

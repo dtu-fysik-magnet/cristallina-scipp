@@ -73,7 +73,7 @@ def write_scan(run_dir, readbacks, steps, *, name, units, pvs=None, first_pulse_
                 g = f.create_group(f"data/{ch}")
                 g["pulse_id"] = np.asarray(pids, dtype=np.uint64).reshape(-1, 1)
                 g["is_good_frame"] = np.ones(len(pids), dtype=bool)
-                g.create_dataset("data", data=np.asarray(values, dtype=np.float32), compression="lzf")
+                g["data"] = np.asarray(values, dtype=np.float32)  # uncompressed: noise does not compress, and lzf cost 30 %
                 g["conversion_factor"] = np.ones(1)  # jungfrau_utils' marker for converted data
             step_files.append(str(jf_name))
         with h5py.File(fname, "w") as f:
@@ -82,7 +82,7 @@ def write_scan(run_dir, readbacks, steps, *, name, units, pvs=None, first_pulse_
                     continue
                 g = f.create_group(ch)
                 g["pulse_id"] = np.asarray(pids, dtype=np.int64)
-                g.create_dataset("data", data=values, compression="lzf" if values.ndim > 1 else None)
+                g["data"] = values
             for ch, value in (pvs[i] if pvs else {}).items():
                 g = f.create_group(ch)
                 g["pulse_id"] = np.array([[lo]], dtype=np.int64)

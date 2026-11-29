@@ -45,7 +45,8 @@ calibrate on one before quoting a 2θ.
 ```sh
 uv sync --all-extras
 git config merge.ours.driver true    # once per clone, see .gitattributes
-uv run pytest
+uv run pytest -n auto --maxschedchunk 1    # about 2 min; slow tests start first, one per worker
+uv run pytest -n auto -m "not slow"        # under a minute, while iterating
 uv run python tools/build_docs.py    # or: ... serve
 ```
 

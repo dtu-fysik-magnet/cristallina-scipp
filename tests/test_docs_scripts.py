@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 
 SCRIPTS = Path(__file__).parents[1] / "docs" / "scripts"
+pytestmark = pytest.mark.slow  # the docs workflow runs these too
 
 
 @pytest.mark.parametrize("script", sorted(p.name for p in SCRIPTS.glob("[!_]*.py")))

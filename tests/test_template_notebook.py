@@ -7,6 +7,8 @@ from pathlib import Path
 import nbformat
 import pytest
 
+pytestmark = pytest.mark.slow
+
 nbclient = pytest.importorskip("nbclient")
 
 NOTEBOOK = Path(__file__).parents[1] / "notebooks" / "experiment_template.ipynb"
@@ -21,23 +23,11 @@ def test_template_notebook_matches_its_generator(tmp_path):
 
 
 def test_template_notebook_synthetic(tmp_path, monkeypatch):
+    """The whole notebook runs, with its sections in reverse order: none needs a variable another section made."""
     monkeypatch.setenv("CRISTALLINA_SYNTHETIC", "1")
     monkeypatch.setenv("MPLBACKEND", "Agg")
     nb = nbformat.read(NOTEBOOK, as_version=4)
     assert all(not c.get("outputs") for c in nb.cells if c.cell_type == "code"), "commit the template without outputs"
-    nbclient.NotebookClient(nb, timeout=600, kernel_name="python3", resources={"metadata": {"path": str(tmp_path)}}).execute()
-    printed = "".join(o.get("text", "") for c in nb.cells if c.cell_type == "code" for o in c.get("outputs", []))
-    assert "SYNTHETIC DATA" in printed
-    assert "not in any group: [78, 79]" in printed and "no scan.json" in printed
-    assert "corrections: absorption" in printed and "saved" in printed
-    assert "temperature_A moved by more than 0.005 K in runs []" in printed
-
-
-def test_template_sections_run_in_any_order(tmp_path, monkeypatch):
-    """Setup cells, then the sections backwards: none needs a variable another section made."""
-    monkeypatch.setenv("CRISTALLINA_SYNTHETIC", "1")
-    monkeypatch.setenv("MPLBACKEND", "Agg")
-    nb = nbformat.read(NOTEBOOK, as_version=4)
     sections = [[]]
     for cell in nb.cells:
         if cell.cell_type == "markdown" and cell.source.startswith("## "):
@@ -45,8 +35,13 @@ def test_template_sections_run_in_any_order(tmp_path, monkeypatch):
         elif cell.cell_type == "code":
             sections[-1].append(cell)
     setup, *sections, saved = [s for s in sections if s]  # the last section reads the file section 3 writes
-    nb.cells = [cell for section in [setup, *sections[::-1]] for cell in section]
+    nb.cells = [cell for section in [setup, *sections[::-1], saved] for cell in section]
     nbclient.NotebookClient(nb, timeout=600, kernel_name="python3", resources={"metadata": {"path": str(tmp_path)}}).execute()
+    printed = "".join(o.get("text", "") for c in nb.cells for o in c.get("outputs", []))
+    assert "SYNTHETIC DATA" in printed
+    assert "not in any group: [78, 79]" in printed and "no scan.json" in printed
+    assert "corrections: absorption" in printed and "saved" in printed
+    assert "temperature_A moved by more than 0.005 K in runs []" in printed
 
 
 def test_template_names_missing_groups(tmp_path, monkeypatch):
