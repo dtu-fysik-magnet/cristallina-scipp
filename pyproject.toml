@@ -39,7 +39,7 @@ rsm = [
     "uncertainties",
 ]
 notebook = ["jupyterlab", "ipympl"]
-test = ["pytest"]
+test = ["pytest", "pytest-xdist"]
 docs = ["cristallina-scipp[rsm]", "zensical", "mkdocstrings-python"]  # the RSM tutorial runs cristallina.rsm
 
 [build-system]

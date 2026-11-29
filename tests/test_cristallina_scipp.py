@@ -1,5 +1,6 @@
 """Checks against cristallina's own regression numbers (needs the [rsm] extra and its checkout's test data)."""
 
+import os
 from pathlib import Path
 from unittest import mock
 
@@ -15,7 +16,8 @@ from cristallina_scipp import ROI
 perform_image_stack_sum = pytest.importorskip("cristallina.analysis").perform_image_stack_sum
 crROI = pytest.importorskip("cristallina.utils").ROI
 
-DATA = Path(__file__).parents[2] / "cristallina_analysis_package/tests/data"
+# cristallina's tests/data: from a checkout next to this repository, or where CRISTALLINA_TEST_DATA says (CI)
+DATA = Path(os.environ.get("CRISTALLINA_TEST_DATA", Path(__file__).parents[2] / "cristallina_analysis_package/tests/data"))
 RUN = DATA / "p20841/raw/run0205"
 JF, I0 = "JF16T03V01", "SARFE10-PBPS053:INTENSITY"
 
