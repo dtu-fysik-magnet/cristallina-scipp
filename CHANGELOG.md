@@ -22,6 +22,15 @@ in an existing notebook or catalogue.
 - Run metadata are now means over each run's steps, not the first step's values; the run overview uses the first
   and last steps. A reading missing from some runs of a series is NaN there instead of an error.
 
+### Fixed
+
+- `integrate` takes points in order of the x coordinate: a scan run downwards gave a negative integral (the fitted
+  area stayed positive).
+- A step with no pulse in both the detector and I0 (beam dropped) no longer stops a series: `reduce_scan` gives it
+  NaN with a warning, and series leave it, and steps with no I0, out of each run's measures.
+- An ROI with negative bounds, e.g. from `ROI.expand` near pixel 0, is an error instead of reading pixels from the far
+  edge; so is an ROI reaching past the detector's edge, which was silently cut.
+
 ## [0.1.0] - 2026-11-28
 
 The first release. Everything below is new.
