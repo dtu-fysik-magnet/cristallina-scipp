@@ -24,7 +24,7 @@ import numpy as np
 import scipp as sc
 
 from . import channels
-from .load import _open, reduce_scan
+from .load import NoBeam, _open, reduce_scan
 from .peaks import fit_peaks, integrate, moments
 
 
@@ -268,28 +268,63 @@ def run_series(scans, detector, i0=None, roi=None, *, labels=None, n_edge=3, sha
     """
     runs = list(scans)
     labels = labels or {}
-    measures, meta, curves, where, i0_unit = [], [], {}, [], None
+    measures, meta, curves, where, i0_unit, kept = [], [], {}, [], None, []
     for run in runs:
         r = roi.get(run) if isinstance(roi, dict) else roi
-        stack = reduce_scan(scans[run], detector, i0, roi=r, **reduce_kwargs)
+        stack = _reduce(scans[run], run, detector, i0, r, reduce_kwargs)
+        if stack is None:
+            continue
+        kept.append(run)
         curve = stack.sum(["y", "x"])
         if i0 is not None:  # per unit of I0, in I0's own unit (keV for the JF I0 detector)
             i0_unit = stack.coords["i0"].unit
             curve = curve / (stack.coords["i0"] / sc.scalar(1.0, unit=i0_unit))
         usable = curve[_usable(stack, run)]  # the stored curve keeps every step, NaN where the beam dropped
-        integral = integrate(usable, n_edge=n_edge, coord="readback")
-        mom = moments(usable - integral["background"].data, "step", coord="readback")
-        peak = _peak(usable, shape, run)
-        measures.append({"integral": integral["area"], **{k: peak[k] for k in ("center", "fwhm", "height", "area")},
-                         "centroid": mom["centroid"], "moment_fwhm": mom["fwhm"]})
+        if usable.sizes["step"] < 2 * n_edge + 1:
+            warnings.warn(f"run {run}: {usable.sizes['step']} usable steps are too few for n_edge={n_edge}; "
+                          "its measures are NaN", stacklevel=2)
+            measures.append(_no_measures(usable))
+        else:
+            integral = integrate(usable, n_edge=n_edge, coord="readback")
+            mom = moments(usable - integral["background"].data, "step", coord="readback")
+            peak = _peak(usable, shape, run)
+            measures.append({"integral": integral["area"],
+                             **{k: peak[k] for k in ("center", "fwhm", "height", "area")},
+                             "centroid": mom["centroid"], "moment_fwhm": mom["fwhm"]})
         meta.append(run_readings(scans[run], temperatures))
         curves[str(run)] = curve.assign_coords(meta[-1])
         where.append(_where(r, stack, scans[run]))
-    summary, readings = _summary(runs, measures, meta, labels, where)
+    summary, readings = _summary(_any(kept), measures, meta, labels, where)
     settings = _settings(detector=detector, i0=i0, i0_unit=i0_unit, n_edge=n_edge, shape=shape,
                          temperatures=_names(temperatures), **reduce_kwargs)
     return sc.DataGroup({"summary": summary, "readings": readings, "curves": sc.DataGroup(curves),
                          "settings": settings})
+
+
+def _reduce(scan, run, detector, i0, roi, reduce_kwargs):
+    """`reduce_scan`, or None with a warning for a run without beam, which a series leaves out."""
+    try:
+        return reduce_scan(scan, detector, i0, roi=roi, **reduce_kwargs)
+    except NoBeam as err:
+        warnings.warn(f"run {run} left out: {err}", stacklevel=3)
+        return None
+
+
+def _any(runs):
+    if not runs:
+        raise NoBeam("no run of the series has a step with beam")
+    return runs
+
+
+def _no_measures(curve):
+    """NaN for every measure of a run with too few usable steps, with variances where measured ones have them
+    (fits always, the integral with photon counts, moments never)."""
+    xu, yu = curve.coords["readback"].unit, curve.unit
+    area = None if xu is None or yu is None else xu * yu
+    nan = lambda unit, var=True: sc.scalar(np.nan, variance=np.nan if var else None, unit=unit)  # noqa: E731
+    counted = curve.variances is not None
+    return {"integral": nan(area, counted), "center": nan(xu), "fwhm": nan(xu), "height": nan(yu), "area": nan(area),
+            "centroid": nan(xu, False), "moment_fwhm": nan(xu, False)}
 
 
 def _usable(stack, run):
@@ -420,10 +455,13 @@ def split_series(scans, detector, i0=None, roi=None, *, labels=None, axis="x", t
         raise ValueError("split_series needs photon_energy: the fits use photon counts")
     runs = list(scans)
     labels = labels or {}
-    measures, meta, where, maps, best = [], [], [], {}, {}
+    measures, meta, where, maps, best, kept = [], [], [], {}, {}, []
     for run in runs:
         r = roi.get(run) if isinstance(roi, dict) else roi
-        stack = reduce_scan(scans[run], detector, i0, roi=r, **reduce_kwargs)
+        stack = _reduce(scans[run], run, detector, i0, r, reduce_kwargs)
+        if stack is None:
+            continue
+        kept.append(run)
         stack = stack[_usable(stack, run)]
         if to_q is not None:
             if "i0" not in stack.coords:
@@ -444,7 +482,7 @@ def split_series(scans, detector, i0=None, roi=None, *, labels=None, axis="x", t
         meta.append(run_readings(scans[run], temperatures))
         where.append(_where(r, stack, scans[run]))
         maps[str(run)], best[str(run)] = data, two["best_fit"]
-    summary, readings = _summary(runs, measures, meta, labels, where)
+    summary, readings = _summary(_any(kept), measures, meta, labels, where)
     settings = _settings(detector=detector, i0=i0, shape=shape, temperatures=_names(temperatures),
                          space="reciprocal" if to_q else f"detector {axis}",
                          **reduce_kwargs)
