@@ -44,9 +44,13 @@ calibrate on one before quoting a 2θ.
 
 ```sh
 uv sync --all-extras
+git config merge.ours.driver true    # once per clone, see .gitattributes
 uv run pytest
 uv run python tools/build_docs.py    # or: ... serve
 ```
+
+`notebooks/experiment_template.ipynb` is generated: edit `tools/make_template_notebook.py` and run it. On a merge or
+rebase the notebook keeps one side without a conflict; run the generator again before committing (a test checks).
 
 Every code block in the documentation comes from a script in `docs/scripts/` that the tests run.
 
