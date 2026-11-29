@@ -114,6 +114,16 @@ of B out of that plane; both are NaN for fields below 0.01 T. Don't also give th
 measured one takes that name. For a series built without a catalogue, use
 [`add_field_angles`][cristallina_scipp.series.add_field_angles].
 
+The series' `field` is the magnitude |B|, so it does not tell +1 T from −1 T. Every series also keeps the measured
+components `field_x`, `field_y` and `field_z` (run means in the summary, every step on the curves), so the field
+along whichever direction matters for your sample is one line, e.g. along its c-axis given in the magnet's frame:
+
+```python
+s = series["summary"]
+n = np.array([0, 0, 1]) / np.linalg.norm([0, 0, 1])      # e.g. the sample's c-axis, in the magnet frame
+b_along = n[0] * s.coords["field_x"] + n[1] * s.coords["field_y"] + n[2] * s.coords["field_z"]
+```
+
 ## Temperatures
 
 Every run records the dilution fridge's LakeShore thermometers as PVs, `SARES31-DIL-LS1:<channel>_KELVIN`. Each

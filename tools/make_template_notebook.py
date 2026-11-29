@@ -45,6 +45,7 @@ REDUCE = dict(
 ENERGY_GROUP = "energy 0T"                     # catalogue group(s) of the energy series
 ENERGY_COORD = "photon_energy"                 # which energy the fluorescence scan's readback follows
 FIELD_GROUPS = ["field 0deg", "field 15deg"]   # groups combined in the field series
+FIELD_COORD = "field"   # x axis of the field series: "field" is |B|; "field_z" keeps the sign in vertical-field mode
 TEMPERATURE = "temperature_A"   # thermometer: temperature_<LakeShore channel>, or a name from the catalogue's [temperatures]
 TEMPERATURE_TOLERANCE = 0.005   # K: flag runs whose temperature moved more than this
 FLUORESCENCE = dict(
@@ -173,9 +174,9 @@ fs = field["summary"]
 fig, ax = plt.subplots(figsize=(6, 3.8), layout="constrained")
 for group in FIELD_GROUPS:
     one = fs[fs.coords["group"] == sc.scalar(group, unit=None)]
-    ax.errorbar(one.coords["field"].values, one["center"].values, yerr=np.sqrt(one["center"].variances),
+    ax.errorbar(one.coords[FIELD_COORD].values, one["center"].values, yerr=np.sqrt(one["center"].variances),
                 fmt="o-", label=group)
-ax.set(xlabel="field [T]", ylabel=f"fitted centre [{fs['center'].unit}]", title="peak position")
+ax.set(xlabel=f"{FIELD_COORD} [{fs.coords[FIELD_COORD].unit}]", ylabel=f"fitted centre [{fs['center'].unit}]", title="peak position")
 ax.legend();
 """)
 
