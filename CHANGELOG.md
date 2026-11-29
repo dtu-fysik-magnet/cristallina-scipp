@@ -11,6 +11,8 @@ in an existing notebook or catalogue.
 
 ### Added
 
+- Template notebook: `FIELD_COORD` chooses the field series' x axis; `field` is |B|, `field_z` keeps the sign in
+  vertical-field mode. The catalogue how-to shows the field along any direction from `field_x`, `_y`, `_z`.
 - Temperatures: every series and the run overview read the dilution fridge's LakeShore channels
   (`SARES31-DIL-LS1:<channel>_KELVIN`), as `temperature_<channel>` (K), plus `temperature_setpoint`. A catalogue's
   `[temperatures]` section names channels for that beamtime's wiring (`sample = "8"` gives `temperature_sample`).
