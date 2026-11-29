@@ -29,8 +29,16 @@ Pick a [release](https://github.com/dtu-fysik-magnet/cristallina-scipp/releases)
 [CHANGELOG.md](CHANGELOG.md).
 
 This fetches `sfdata` and `jungfrau_utils` from their public repositories. Add the `[rsm]` extra for
-reciprocal-space maps (it downloads `cristallina`, about 200 MB). Python 3.11 or 3.12; see the
-[install guide](https://dtu-fysik-magnet.github.io/cristallina-scipp/how-to/install/) for newer Pythons and the Ra cluster.
+reciprocal-space maps (it downloads `cristallina`, about 200 MB, from gitea.psi.ch, which may not be reachable from
+outside PSI).
+
+**Python 3.11 or 3.12** with pip. On 3.13 and later, pip builds `bitshuffle` without the `bitshuffle.h5` that `sfdata`
+needs: install bitshuffle from conda-forge first (see the
+[install guide](https://dtu-fysik-magnet.github.io/cristallina-scipp/how-to/install/), which also covers the Ra cluster).
+
+The pixel-to-angle convention and its calibration come from the March 2026 scripts and are
+[not yet checked against a known reflection](https://dtu-fysik-magnet.github.io/cristallina-scipp/how-to/pixel-angles/):
+calibrate on one before quoting a 2θ.
 
 ## Develop
 

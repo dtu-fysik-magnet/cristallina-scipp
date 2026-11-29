@@ -7,7 +7,7 @@ license = "BSD-3-Clause"
 license-files = ["LICENSE"]
 authors = [{ name = "Gregory Tucker", email = "gregory.tucker@ess.eu" }]
 dependencies = [
-    "numpy",
+    "numpy>=2.0",  # np.trapezoid
     "scipp>=25.0",
     "plopp",
     "lmfit",

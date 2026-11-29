@@ -41,6 +41,16 @@ become coordinates along `run`.
 Every number carries a variance: Poisson counting statistics from `photon_energy`, propagated through the
 normalisation, the background line and the integral, or the fit's standard error.
 
+!!! note "Three energies"
+    - `photon_energy=` passed to `series` (or `reduce_scan`) is the energy of the *detected* photons, in keV, used
+      only to turn summed keV into photon counts: the incident energy for Bragg peaks, the emission line for a
+      fluorescence window. One fixed value for a whole energy series is fine; across a 30 eV scan it changes the
+      counts by about 0.2 %.
+    - The `photon_energy` coordinate is the undulator setting (`SARUN:FELPHOTENE.VAL`), in keV.
+    - The `mono_energy` coordinate is the monochromator readback, in eV; it is the incident energy for
+      [`to_q`][cristallina_scipp.catalogue.Catalogue.to_q]. Check which of the two your fluorescence scan's readback
+      follows before matching them.
+
 ```python
 --8<-- "docs/scripts/run_series.py:energy-plot"
 ```
