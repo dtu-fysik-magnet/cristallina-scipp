@@ -11,6 +11,8 @@ in an existing notebook or catalogue.
 
 ### Added
 
+- `cristallina-catalogue setup --python`: the interpreter the hook checks pushes with, which every member must be
+  able to run; `setup` refuses one that cannot import cristallina-scipp.
 - Template notebook: `FIELD_COORD` chooses the field series' x axis; `field` is |B|, `field_z` keeps the sign in
   vertical-field mode. The catalogue how-to shows the field along any direction from `field_x`, `_y`, `_z`.
 - `cristallina_scipp.__version__`; the template notebook prints it.
@@ -38,6 +40,12 @@ in an existing notebook or catalogue.
 
 ### Fixed
 
+- The shared catalogue's hooks: a push is refused, saying why, when the checking interpreter cannot be run (it used
+  to be whoever ran `setup`'s, possibly a private environment); when the read-only checkout fails to update, the
+  pusher gets a warning instead of notebooks silently loading the old catalogue.
+- `cristallina-catalogue check` warns when the raw folder does not exist instead of skipping the run check silently.
+- The catalogue how-to recommends one file per series or person, gives the steps for a conflict, and uses
+  `git add .`, since `git commit -a` leaves out new files.
 - `pixel_energies` reads frames in batches (`batch_size`), so memory no longer grows with the number of pulses
   (1000 pulses of the Jungfrau 1.5M took about 13 GB); `bins` may be in any energy unit.
 - `fit_peaks` gives points with zero counts the smallest variance in the curve instead of zero weight, which biased
