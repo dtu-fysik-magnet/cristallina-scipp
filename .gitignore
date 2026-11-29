@@ -4,3 +4,4 @@ __pycache__/
 site/
 docs/assets/generated/
 .cristallina-test-data/
+ci/.pixi/

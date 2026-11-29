@@ -50,3 +50,41 @@ jobs:
       - run: uv run --no-sync pytest -ra -n auto --durations=15 --deselect tests/test_docs_scripts.py
         env:
           CRISTALLINA_TEST_DATA: ${{ github.workspace }}/.cristallina-test-data
+
+  # The beamline's pgroup environment, which everyone's JupyterLab uses, is a pixi
+  # environment: conda-forge Python 3.14 and bitshuffle, with sfdata and jungfrau_utils
+  # from PSI's conda channel. ci/pixi.toml is shaped like it. --locked: after changing
+  # the dependencies in pyproject.toml, run `pixi lock --manifest-path ci/pixi.toml` too.
+  pixi:
+    name: test (pixi, Python 3.14, like the pgroup environment)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: prefix-dev/setup-pixi@v0.11.3
+        with:
+          pixi-version: v0.84.2
+          manifest-path: ci/pixi.toml
+          locked: true
+          cache: true
+          cache-write: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+
+      # The same cristallina test data as the test job, which saves the cache.
+      - name: cristallina commit
+        id: cr
+        run: echo "sha=$(grep -o 'cristallina_analysis_package.git#[0-9a-f]*' uv.lock | head -1 | cut -d'#' -f2)" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache/restore@v4
+        id: cr-cache
+        with:
+          path: .cristallina-test-data
+          key: cristallina-data-${{ steps.cr.outputs.sha }}
+      - if: steps.cr-cache.outputs.cache-hit != 'true'
+        run: |
+          git init -q "$RUNNER_TEMP/cristallina"
+          cd "$RUNNER_TEMP/cristallina"
+          git fetch -q --depth 1 https://gitea.psi.ch/Cristallina/cristallina_analysis_package.git ${{ steps.cr.outputs.sha }}
+          git checkout -q FETCH_HEAD
+          mv tests/data "$GITHUB_WORKSPACE/.cristallina-test-data"
+
+      - run: pixi run --manifest-path ci/pixi.toml --locked test
+        env:
+          CRISTALLINA_TEST_DATA: ${{ github.workspace }}/.cristallina-test-data

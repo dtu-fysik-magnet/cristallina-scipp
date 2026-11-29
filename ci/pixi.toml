@@ -1,0 +1,40 @@
+# A test environment shaped like the beamline's pgroup pixi environment, which everyone's JupyterLab uses:
+# conda-forge Python and bitshuffle (PyPI has no bitshuffle wheels past Python 3.12), and sfdata and
+# jungfrau_utils from PSI's conda channel. Keep the Python and these sources in step with the pgroup file;
+# the rest is what the tests need. The CI tests job runs it (.github/workflows/tests.yml); locally:
+#   pixi run --manifest-path ci/pixi.toml test
+[workspace]
+name = "cristallina-scipp-ci"
+channels = ["conda-forge", "paulscherrerinstitute"]  # the pgroup file uses conda.psi.ch, a PSI mirror of the latter
+platforms = ["linux-64"]
+
+[dependencies]
+python = "3.14.*"
+bitshuffle = "*"
+sfdata = { version = "*", channel = "paulscherrerinstitute" }
+jungfrau_utils = { version = "*", channel = "paulscherrerinstitute" }
+numpy = ">=2.0"
+scipy = "*"
+h5py = "*"
+pandas = "*"
+numba = "*"
+tqdm = "*"
+xarray = "*"
+colorama = "*"
+scipp = "*"
+plopp = "*"
+lmfit = "*"
+scikit-image = "*"   # cristallina's, for the [rsm] extra
+uncertainties = "*"
+matplotlib = "*"
+pytest = "*"
+pytest-xdist = "*"
+nbclient = "*"       # the template notebook test
+ipykernel = "*"
+nbformat = "*"
+
+[pypi-dependencies]
+cristallina-scipp = { path = "..", editable = true, extras = ["rsm"] }
+
+[tasks]
+test = { cmd = "pytest -ra -n auto --durations=15 --deselect tests/test_docs_scripts.py", cwd = ".." }
