@@ -9,6 +9,19 @@ in an existing notebook or catalogue.
 
 ## [Unreleased]
 
+### Added
+
+- Temperatures: every series and the run overview read the dilution fridge's LakeShore channels
+  (`SARES31-DIL-LS1:<channel>_KELVIN`), as `temperature_<channel>` (K), plus `temperature_setpoint`. A catalogue's
+  `[temperatures]` section names channels for that beamtime's wiring (`sample = "8"` gives `temperature_sample`).
+- `run_readings`: energy, field, transmission and temperatures at every step of a run. Series keep them on each
+  run's curve, and `series["readings"]` gives their mean, std, min and max per run (dimensions `run`, `statistic`).
+
+### Changed
+
+- Run metadata are now means over each run's steps, not the first step's values; the run overview uses the first
+  and last steps. A reading missing from some runs of a series is NaN there instead of an error.
+
 ## [0.1.0] - 2026-11-28
 
 The first release. Everything below is new.

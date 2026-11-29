@@ -14,7 +14,8 @@ One notebook per analysis, all starting from the experiment's shared run catalog
 2. **Energy series**: integrated intensity per run across the edge, with propagated errors.
 3. **Corrections**: absorption (from a fluorescence energy scan) and, if needed, transmission, each recorded.
 4. **Field series**: peak position against field, for one or more field directions.
-5. **Save**: one HDF5 file per series, with the runs, ROIs, cutoffs and corrections that produced it.
+5. **Temperature**: what the chosen thermometer read during each run of those series.
+6. **Save**: one HDF5 file per series, with the runs, ROIs, cutoffs and corrections that produced it.
 
 Copy this notebook to your own folder and edit only the configuration cell. If a step needs different code, change it
 in cristallina-scipp (or open an issue) rather than in the copy, so everyone gets the fix.
@@ -44,6 +45,8 @@ REDUCE = dict(
 ENERGY_GROUP = "energy 0T"                     # catalogue group(s) of the energy series
 ENERGY_COORD = "photon_energy"                 # which energy the fluorescence scan's readback follows
 FIELD_GROUPS = ["field 0deg", "field 15deg"]   # groups combined in the field series
+TEMPERATURE = "temperature_A"   # thermometer: temperature_<LakeShore channel>, or a name from the catalogue's [temperatures]
+TEMPERATURE_TOLERANCE = 0.005   # K: flag runs whose temperature moved more than this
 FLUORESCENCE = dict(
     run=45,               # energy scan across the edge, same sample and geometry if possible
     cutoff=5.5, upper_cutoff=6.8,  # keV: the fluorescence window
@@ -89,7 +92,9 @@ the raw folder, and runs whose files lack expected PVs.
 
 code(r"""
 overview = cat.overview()
-overview[["status", "scanned", "unit", "start", "stop", "steps", "photon_energy", "field", "transmission", "group"]]
+columns = ["status", "scanned", "unit", "start", "stop", "steps", "photon_energy", "field", "transmission", TEMPERATURE,
+           "group"]
+overview[[c for c in columns if c in overview]]
 """)
 
 code(r"""
@@ -175,7 +180,27 @@ ax.legend();
 """)
 
 md(r"""
-## 5. Save
+## 5. Temperature
+
+Every value read from the runs is kept at each step. `series["readings"]` holds its mean, standard deviation, minimum
+and maximum per run, and the summary's coordinate is the mean. Here: the chosen thermometer's range during each run,
+and the runs where it moved by more than the tolerance (taken while still settling, or heated by the beam).
+""")
+
+code(r"""
+fig, ax = plt.subplots(figsize=(6, 3.8), layout="constrained")
+for name, series in ((ENERGY_GROUP, energy), (" + ".join(FIELD_GROUPS), field)):
+    stats = series["readings"][TEMPERATURE]
+    lo, mid, hi = (stats["statistic", sc.scalar(s)].values for s in ("min", "mean", "max"))
+    ax.errorbar(stats.coords["run"].values, mid, yerr=[mid - lo, hi - mid], fmt="o", capsize=3, label=name)
+    moved = stats.coords["run"].values[hi - lo > TEMPERATURE_TOLERANCE]
+    print(f"{name}: {TEMPERATURE} moved by more than {TEMPERATURE_TOLERANCE} K in runs {moved.tolist()}")
+ax.set(xlabel="run", ylabel=f"{TEMPERATURE} [{stats.unit}]", title="temperature during each run (mean, min to max)")
+ax.legend();
+""")
+
+md(r"""
+## 6. Save
 
 One HDF5 file per series holds the summary, every run's curve, and the settings: cutoffs, I0, corrections, the package
 version, and the catalogue with a SHA-256 of its contents. Share these files rather than CSVs; anyone can reload one

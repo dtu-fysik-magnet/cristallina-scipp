@@ -3,8 +3,8 @@
 One file, kept next to the data and shared by everyone, replaces run lists
 retyped in each notebook, per-notebook ROI dictionaries and geometry modules.
 Only what cannot be read from the data files goes in it: what each group of
-runs was for, the ROIs, and the detector calibration. Energy, field and
-transmission are read from the runs themselves
+runs was for, the ROIs, the detector calibration, and which thermometer is
+which. Energy, field, transmission and temperatures are read from the runs themselves
 ([`run_metadata`][cristallina_scipp.series.run_metadata]).
 
 ```toml
@@ -20,6 +20,10 @@ y0 = 775.27
 d0 = 0.568
 z0 = 0.2
 stt0 = -0.09935076
+
+[temperatures]                            # names for LakeShore channels (wiring changes)
+sample = "8"
+mixing_chamber = "A"
 
 [groups."energy 0T"]
 runs = "467-486, 525-533"                 # inclusive ranges
@@ -39,7 +43,7 @@ on different series then edit different files. For keeping it in git during
 an experiment, see `cristallina-catalogue setup` and the how-to.
 """
 
-SECTIONS = {"raw", "rois", "geometry", "groups", "samples"}
+SECTIONS = {"raw", "rois", "geometry", "groups", "samples", "temperatures"}
 
 
 def _files(path):
@@ -53,7 +57,7 @@ def _files(path):
 
 def _merge(files):
     """One document from several catalogue files; a name defined twice, or an unknown section, is an error."""
-    doc, origin = {"rois": {}, "groups": {}, "samples": {}, "geometry": []}, {}
+    doc, origin = {"rois": {}, "groups": {}, "samples": {}, "temperatures": {}, "geometry": []}, {}
     for f in files:
         try:
             part = tomllib.loads(f.read_text())
@@ -66,10 +70,12 @@ def _merge(files):
             if "raw" in doc and doc["raw"] != part["raw"]:
                 raise ValueError(f"{f.name}: raw = {part['raw']!r}, but {origin['raw']} says {doc['raw']!r}")
             doc["raw"], origin["raw"] = part["raw"], f.name
-        for section in ("rois", "groups", "samples"):
+        for section in ("rois", "groups", "samples", "temperatures"):
             for name, value in part.get(section, {}).items():
                 if name in doc[section]:
                     raise ValueError(f"{f.name}: {section[:-1]} {name!r} is also defined in {origin[section, name]}")
+                if section == "temperatures" and not isinstance(value, str):
+                    raise ValueError(f"{f.name}: temperatures.{name} = {value!r}; give a LakeShore channel or a PV name")
                 doc[section][name], origin[section, name] = value, f.name
         doc["geometry"].extend(part.get("geometry", []))
     return doc
@@ -128,6 +134,7 @@ class Catalogue:
     rois: dict[str, ROI] = field(default_factory=dict)
     groups: dict[str, dict] = field(default_factory=dict)
     samples: dict[str, dict] = field(default_factory=dict)
+    temperatures: dict[str, str] = field(default_factory=dict)  # thermometer name -> LakeShore channel or PV
     geometry_ranges: list[tuple[set[int], dict]] = field(default_factory=list)
     path: Path | None = None
     sha256: str | None = None  # of the file(s) as loaded, recorded in saved series
@@ -156,6 +163,7 @@ class Catalogue:
             geometry.append((runs, entry))
         groups = doc["groups"]
         cat = cls(raw=folder / doc.get("raw", "."), rois=rois, groups=groups, samples=doc["samples"],
+                  temperatures=doc["temperatures"],
                   geometry_ranges=geometry,
                   path=path, sha256=_digest(files, not path.is_dir()), commit=_git_commit(folder))
         for name in groups:  # fail on load, not halfway through a series
@@ -214,7 +222,7 @@ class Catalogue:
         """
         from .series import run_overview
 
-        table = run_overview(self.raw, runs)
+        table = run_overview(self.raw, runs, self.temperatures)
         groups = {}
         for name in self.groups:
             for run in self.runs(name):
@@ -245,6 +253,7 @@ class Catalogue:
         from .series import run_series
 
         groups, scans, rois, labels = self._collect(groups)
+        kwargs.setdefault("temperatures", self.temperatures)
         out = run_series(scans, detector or channels.JF, channels.JF_I0 if i0 is None else i0,
                          roi=rois, labels=labels, **kwargs)
         return self._field_angles(self._provenance(out, groups))
@@ -348,7 +357,7 @@ class Catalogue:
         from .series import run_metadata
 
         name = self.sample_of(run)
-        energy = run_metadata(self.scan(run))["mono_energy"].to(unit="eV").value
+        energy = run_metadata(self.scan(run), steps=(0,))["mono_energy"].to(unit="eV").value
         sample = self.sample(name)
         hkl = pixel_hkl(stack, sample, self.detector(run), energy, offset=self.samples[name].get("offset", 0.0))
         return local_coords(hkl, reflection, sample.sample_dict, toward=toward)
@@ -369,6 +378,7 @@ class Catalogue:
 
         groups, scans, rois, labels = self._collect(groups)
         to_q = None if reflection is None else (lambda run, stack: self.to_q(run, stack, reflection, toward))
+        kwargs.setdefault("temperatures", self.temperatures)
         out = split_series(scans, detector or channels.JF, channels.JF_I0 if i0 is None else i0, roi=rois,
                            labels=labels, axis=axis, to_q=to_q, bins=bins, shape=shape, **kwargs)
         if reflection is not None:
