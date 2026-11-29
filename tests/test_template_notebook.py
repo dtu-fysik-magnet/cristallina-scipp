@@ -56,3 +56,17 @@ def test_template_names_missing_groups(tmp_path, monkeypatch):
     nb.cells[0].source = nb.cells[0].source.replace('ENERGY_GROUP = "energy 0T"', 'ENERGY_GROUP = "energy 1T"')
     with pytest.raises(nbclient.exceptions.CellExecutionError, match=r"\['energy 1T'\] are not in the catalogue, which has: .*energy 0T"):
         nbclient.NotebookClient(nb, timeout=600, kernel_name="python3", resources={"metadata": {"path": str(tmp_path)}}).execute()
+
+
+def test_template_follows_a_named_thermometer(tmp_path, monkeypatch):
+    """With [temperatures] naming channel A, there is no temperature_A; the default picks the name."""
+    monkeypatch.setenv("CRISTALLINA_SYNTHETIC", "1")
+    monkeypatch.setenv("MPLBACKEND", "Agg")
+    nb = nbformat.read(NOTEBOOK, as_version=4)
+    code = [c for c in nb.cells if c.cell_type == "code"]
+    load = "cat = cs.Catalogue.load(CATALOGUE)"
+    code[1].source = code[1].source.replace(load, 'CATALOGUE.write_text(CATALOGUE.read_text() + \'\\n[temperatures]\\nsample = "A"\\n\')\n' + load)
+    nb.cells = code[:2] + [c for c in code if 'result["readings"]' in c.source]
+    nbclient.NotebookClient(nb, timeout=600, kernel_name="python3", resources={"metadata": {"path": str(tmp_path)}}).execute()
+    printed = "".join(o.get("text", "") for c in nb.cells for o in c.get("outputs", []))
+    assert "thermometer: temperature_sample" in printed and "temperature_sample moved by more than" in printed

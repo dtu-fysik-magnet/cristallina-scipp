@@ -28,6 +28,13 @@ in an existing notebook or catalogue.
 
 ### Changed
 
+- A group label named like a coordinate the series makes from the runs (`field`, `photon_energy`, `transmission`,
+  `temperature_*`, `scan`, `roi_*`, ...) or `group` is an error on load; a typed-in `field = 1.0` used to replace
+  the measured field silently. `run_series` refuses such labels too, and `add_field_angles` also refuses existing
+  `field_tilt` and `field_along_zero`. **In an existing catalogue:** rename them, e.g. to `nominal_field`.
+- `[temperatures]` names must be plain identifiers other than `setpoint`, and one channel gets one name.
+- Template notebook: `TEMPERATURE = None` (the default) takes the catalogue's first `[temperatures]` name, since a
+  named channel has no `temperature_<channel>`; a thermometer the series lacks is an error listing those it has.
 - `field` is the measured B as a scipp `vector3` (T, magnet frame) on series summaries and curves and in
   `readings`, replacing `field_x`, `field_y`, `field_z` and the |B| `field`. **In an existing notebook:**
   `sc.norm(s.coords["field"])` for |B|, `s.coords["field"].fields.z` for a component,

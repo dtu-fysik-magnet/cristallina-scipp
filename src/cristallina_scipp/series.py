@@ -32,6 +32,15 @@ _KELVIN = re.compile(re.escape(channels.LAKESHORE) + r"(\w+)_KELVIN")
 
 
 STATISTICS = ("mean", "std", "min", "max")  # of each reading over a run's steps, in series["readings"]
+FIELD_ANGLES = ("field_angle", "field_tilt", "field_along_zero")  # added by add_field_angles
+RESERVED = {"run", "photon_energy", "mono_energy", "field", "transmission_fe", "transmission_exp", "transmission",
+            "roi", "roi_bottom", "roi_top", "roi_left", "roi_right", "scan"}  # a series' own coordinates; FIELD_ANGLES
+# only where samples give field_angle_zero, which add_field_angles checks
+
+
+def reserved(name) -> bool:
+    """Whether a label called `name` would clash with a coordinate a series makes itself."""
+    return name in RESERVED or name.startswith("temperature_")
 
 
 def run_readings(scan, temperatures=None, steps=None) -> dict[str, sc.Variable]:
@@ -317,6 +326,10 @@ def _summary(runs, measures, meta, labels, where):
         stats[name] = array(dims=["run", "statistic"], values=rows, unit=some.unit)
     readings = sc.Dataset(stats, coords={"run": run, "statistic": sc.array(dims=["statistic"], values=list(STATISTICS))})
     coords = {"run": run} | {name: readings[name].data["statistic", 0].copy() for name in stats}
+    clash = sorted({k for r in runs for k in labels.get(r, {})} & ({"run"} | set(stats) | set(where[0])))
+    if clash:
+        raise ValueError(f"labels {clash} would replace the series' own coordinates; rename them, e.g. to "
+                         f"nominal_{clash[0]}")
     shared = set.intersection(*(set(labels.get(r, {})) for r in runs)) if labels else set()
     for name in sorted(set().union(*(labels.get(r, {}) for r in runs)) - shared) if labels else ():
         lacking = sorted({str(labels.get(r, {}).get("group", r)) for r in runs if name not in labels.get(r, {})})
@@ -465,9 +478,9 @@ def add_field_angles(series, zero, ninety, *, min_field=0.01) -> sc.DataGroup:
             the directions recorded in `settings`.
     """
     summary = series["summary"]
-    if "field_angle" in summary.coords:
-        raise ValueError("the series already has a field_angle coordinate (a catalogue label?); rename the label, "
-                         "e.g. to nominal_field_angle")
+    if clash := [name for name in FIELD_ANGLES if name in summary.coords]:
+        raise ValueError(f"the series already has a {clash[0]} coordinate (a catalogue label?); rename the label, "
+                         f"e.g. to nominal_{clash[0]}")
     b = summary.coords["field"].to(unit="T").values
     a = np.broadcast_to(np.asarray(zero, dtype=float), b.shape)
     t = np.broadcast_to(np.asarray(ninety, dtype=float), b.shape)

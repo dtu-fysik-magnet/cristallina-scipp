@@ -19,7 +19,10 @@ Only what the data files do not record:
   typo cannot silently fall back to a default. Add an entry whenever the detector is recalibrated.
 - **`[groups."name"]`**: runs that belong together, with `runs`, a `roi` (`roi = "full"` for the whole detector),
   and any labels you want as coordinates later (`sample`, `reflection`, `note`, ...). The `roi` is required so that
-  a misspelt key fails on load instead of becoming a label while the whole detector is summed.
+  a misspelt key fails on load instead of becoming a label while the whole detector is summed. A label may not take
+  the name of a coordinate the series makes from the runs (`field`, `photon_energy`, `transmission`,
+  `temperature_*`, ...) or `group`: a typed-in `field = 1.0` would replace the measured field. Call
+  it `nominal_field` instead.
 
 Energy, field and transmission are read from each run's files by
 [`run_metadata`][cristallina_scipp.series.run_metadata], so they are not typed in.
@@ -195,7 +198,9 @@ sample = "8"            # temperature_sample, from SARES31-DIL-LS1:8_KELVIN
 mixing_chamber = "A"
 ```
 
-A value with a `:` is a full PV name, for a thermometer read elsewhere. A named thermometer missing from a run gives
+A value with a `:` is a full PV name, for a thermometer read elsewhere. A named channel appears under its name only
+(`temperature_sample`, no `temperature_8`), so that a name means the same thermometer in every experiment. Names
+must be plain identifiers, `setpoint` is taken by the heater setpoint, and one channel gets one name. A named thermometer missing from a run gives
 NaN with a warning; the names used are recorded in the series' `settings["temperatures"]`. When the sample is heated
 by the beam (by changing the transmission), the fridge thermometers may not see it; keep `transmission` alongside.
 
