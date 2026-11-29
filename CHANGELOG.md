@@ -26,6 +26,10 @@ in an existing notebook or catalogue.
 
 ### Changed
 
+- Template notebook: the setup cell checks that the configured groups and fluorescence run exist, listing the
+  catalogue's groups if not. Every later section runs on its own, in any order: series are reduced once and reused,
+  and sections 3 and 4 save their own results (section 6 now shows what a saved file records). Copies of the old
+  template keep working; to adopt this, start a fresh copy and move your configuration cell over.
 - Unknown or missing keys in `[[geometry]]` and `[samples]` entries are errors on load, naming the file and entry. A
   misspelt key (`alpah0`, `ofset`) used to be ignored, silently using the default and shifting reciprocal-space
   maps; a misspelt `d0` failed only at the first map. **In an existing catalogue:** fix the keys the error names.

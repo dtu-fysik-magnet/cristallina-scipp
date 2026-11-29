@@ -62,6 +62,10 @@ normalisation, the background line and the integral, or the fit's standard error
 Pass a list of groups to combine them. Each run keeps its group's labels, so `field_angle` here separates the two
 field directions. A run listed in two of the groups raises an error, which catches ranges that overlap by one.
 
+`field_angle` is a hand-typed label here. Once the catalogue's sample has `field_angle_zero`, the series gets a
+computed `field_angle` coordinate and a label of the same name is an error, so name the label `nominal_field_angle`
+instead (see [Field direction](../how-to/catalogue.md#field-direction)).
+
 ```python
 --8<-- "docs/scripts/run_series.py:field"
 ```
