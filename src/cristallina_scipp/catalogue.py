@@ -55,6 +55,11 @@ from .load import ROI
 from .series import scan_state
 
 SECTIONS = {"raw", "rois", "geometry", "groups", "samples", "temperatures"}
+GEOMETRY_KEYS = {"x0", "y0", "d0", "z0", "stt0"}  # required in each [[geometry]] entry, besides runs
+GEOMETRY_OPTIONAL = {"pixel_size"}
+SAMPLE_KEYS = {"lattice", "surface_normal", "alpha0", "ov0", "chi0", "offset", "field_angle_zero", "field_angle_90",
+               "note"}
+LATTICE_KEYS = {"a", "b", "c", "alp", "bet", "gam"}
 
 
 def _files(path):
@@ -88,8 +93,21 @@ def _merge(files):
                 if section == "temperatures" and not isinstance(value, str):
                     raise ValueError(f"{f.name}: temperatures.{name} = {value!r}; give a LakeShore channel or a PV name")
                 doc[section][name], origin[section, name] = value, f.name
-        doc["geometry"].extend(part.get("geometry", []))
+        for entry in part.get("geometry", []):
+            origin["geometry", len(doc["geometry"])] = f.name
+            doc["geometry"].append(entry)
     return doc, origin
+
+
+def _keys(where, table, required, optional):
+    """Refuse keys the code would not read (a typo would silently mean the default) and missing required ones."""
+    if not isinstance(table, dict):
+        raise ValueError(f"{where} should be a table, got {table!r}")
+    unknown, missing = set(table) - required - optional, required - set(table)
+    if unknown:
+        raise ValueError(f"{where}: unknown key(s) {sorted(unknown)}; expected {sorted(required | optional)}")
+    if missing:
+        raise ValueError(f"{where}: missing {sorted(missing)}")
 
 
 def _digest(files, single):
@@ -166,7 +184,8 @@ class Catalogue:
 
         Fails, naming the file, on invalid TOML, unknown sections, a name
         defined in two files, run ranges covered by two `[[geometry]]`
-        entries, and runs of a group without an ROI.
+        entries, runs of a group without an ROI, and unknown or missing keys
+        in `[[geometry]]` and `[samples]` entries.
         """
         path = Path(path).resolve()
         files = _files(path)
@@ -179,13 +198,20 @@ class Catalogue:
             except (TypeError, ValueError) as err:
                 raise ValueError(f"{origin['rois', name]}: ROI {name!r}: {err}; give left, right, bottom, top") from None
         geometry = []
-        for entry in doc["geometry"]:
+        for i, entry in enumerate(doc["geometry"]):
             entry = dict(entry)
+            where = f"{origin['geometry', i]}: [[geometry]] entry {i + 1} (runs = {entry.get('runs')!r})"
+            _keys(where, entry, GEOMETRY_KEYS | {"runs"}, GEOMETRY_OPTIONAL)
             runs = set(parse_runs(entry.pop("runs")))
             for other, _ in geometry:
                 if runs & other:
                     raise ValueError(f"runs {sorted(runs & other)[:5]} are in two [[geometry]] entries")
             geometry.append((runs, entry))
+        for name, spec in doc["samples"].items():
+            where = f"{origin['samples', name]}: sample {name!r}"
+            _keys(where, spec, set(), SAMPLE_KEYS)
+            if "lattice" in spec:
+                _keys(f"{where} lattice", spec["lattice"], LATTICE_KEYS, set())
         groups = doc["groups"]
         cat = cls(raw=folder / doc.get("raw", "."), rois=rois, groups=groups, samples=doc["samples"],
                   temperatures=doc["temperatures"],
@@ -430,7 +456,9 @@ class Catalogue:
 def check(path, raw=True) -> tuple[list[str], list[str]]:
     """Errors (the catalogue does not load) and warnings (it loads, but something looks wrong).
 
-    Warnings: runs listed in two groups, and, with `raw`, runs a group lists
+    Warnings: runs listed in two groups; groups naming a `sample` that
+    `[samples]` does not define (when it defines any); runs no `[[geometry]]`
+    entry covers (when there are any); and, with `raw`, runs a group lists
     that the raw folder does not have (yet), or a raw folder that does not exist.
     """
     try:
@@ -443,6 +471,16 @@ def check(path, raw=True) -> tuple[list[str], list[str]]:
             if run in seen:
                 warnings.append(f"run {run} is in groups {seen[run]!r} and {group!r}")
             seen.setdefault(run, group)
+    if cat.samples:
+        for group, spec in cat.groups.items():
+            if "sample" in spec and str(spec["sample"]) not in cat.samples:
+                warnings.append(f"group {group!r} names sample {spec['sample']!r}, which [samples] does not define")
+    if cat.geometry_ranges:
+        covered = set().union(*(runs for runs, _ in cat.geometry_ranges))
+        uncovered = sorted(set(seen) - covered)
+        if uncovered:
+            warnings.append(f"{len(uncovered)} listed run(s) have no [[geometry]] entry: "
+                            f"{uncovered[:10]}{' ...' if len(uncovered) > 10 else ''}")
     if raw and not cat.raw.is_dir():
         warnings.append(f"raw folder {cat.raw} does not exist; the runs were not looked for")
     elif raw:

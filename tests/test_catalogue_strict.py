@@ -63,3 +63,42 @@ def test_runs_still_being_taken_are_skipped(tmp_path):
     messages = [str(w.message) for w in caught]
     assert "runs [3] skipped: still being written" in messages and "runs [4] skipped: not in raw" in messages
     assert out["summary"].coords["run"].values.tolist() == [1, 2]
+
+
+GEOMETRY = 'runs = "1-10"\nx0 = 416.8\ny0 = 775.3\nd0 = 0.568\nz0 = 0.2\nstt0 = -0.1\n'
+
+
+@pytest.mark.parametrize("entry, match", [
+    (GEOMETRY.replace("d0 =", "do ="), r"unknown key\(s\) \['do'\]"),  # a typo used to fail only at the first map
+    (GEOMETRY.replace("stt0 = -0.1\n", ""), r"missing \['stt0'\]"),
+])
+def test_geometry_keys_are_checked(tmp_path, entry, match):
+    with pytest.raises(ValueError, match=rf"experiment.toml: \[\[geometry\]\] entry 1 \(runs = '1-10'\).*{match}"):
+        load(tmp_path, f"[[geometry]]\n{entry}")
+    assert load(tmp_path, f"[[geometry]]\n{GEOMETRY}pixel_size = 75e-6\n").geometry(3)["pixel_size"] == 75e-6
+
+
+LATTICE = "lattice = { a = 0.7, b = 0.7, c = 0.6, alp = 90, bet = 90, gam = 90 }\n"
+
+
+@pytest.mark.parametrize("entry, match", [
+    (LATTICE + "alpah0 = 45.7\n", r"sample 'S1': unknown key\(s\) \['alpah0'\]"),  # silently 0 before
+    (LATTICE.replace(", gam = 90", ""), r"sample 'S1' lattice: missing \['gam'\]"),
+    ('field_angle_zero = [0, 0, 1]\nfield_angle_90 = [0, 1, 0]\nofset = 36\n', r"sample 'S1': unknown key\(s\) \['ofset'\]"),
+])
+def test_sample_keys_are_checked(tmp_path, entry, match):
+    with pytest.raises(ValueError, match=f"experiment.toml: {match}"):
+        load(tmp_path, f'[samples."S1"]\n{entry}')
+    load(tmp_path, f'[samples."S1"]\n{LATTICE}ov0 = 0.1\noffset = 36\nnote = "remounted"\n')
+
+
+def test_check_warns_about_unknown_samples_and_runs_without_geometry(tmp_path):
+    from cristallina_scipp import catalogue
+
+    text = (BASE + f'[[geometry]]\n{GEOMETRY}[samples."S1"]\n{LATTICE}'
+            '[groups."a"]\nruns = "5-12"\nroi = "peak"\nsample = "S2"\n')
+    (tmp_path / "experiment.toml").write_text(text)
+    errors, warnings = catalogue.check(tmp_path / "experiment.toml", raw=False)
+    assert not errors
+    assert "group 'a' names sample 'S2', which [samples] does not define" in warnings
+    assert "2 listed run(s) have no [[geometry]] entry: [11, 12]" in warnings

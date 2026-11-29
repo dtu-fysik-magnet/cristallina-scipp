@@ -11,6 +11,8 @@ in an existing notebook or catalogue.
 
 ### Added
 
+- `cristallina-catalogue check` warns about a group whose `sample` is not in `[samples]`, and about runs that no
+  `[[geometry]]` entry covers.
 - `cristallina-catalogue setup --python`: the interpreter the hook checks pushes with, which every member must be
   able to run; `setup` refuses one that cannot import cristallina-scipp.
 - Template notebook: `FIELD_COORD` chooses the field series' x axis; `field` is |B|, `field_z` keeps the sign in
@@ -24,6 +26,9 @@ in an existing notebook or catalogue.
 
 ### Changed
 
+- Unknown or missing keys in `[[geometry]]` and `[samples]` entries are errors on load, naming the file and entry. A
+  misspelt key (`alpah0`, `ofset`) used to be ignored, silently using the default and shifting reciprocal-space
+  maps; a misspelt `d0` failed only at the first map. **In an existing catalogue:** fix the keys the error names.
 - `numpy>=2.0` is required (`np.trapezoid`).
 - Every catalogue group needs a `roi`; write `roi = "full"` for the whole detector. A misspelt key (`rio = "A"`)
   used to become a label and sum the whole detector without a word. **In an existing catalogue:** add
@@ -40,6 +45,8 @@ in an existing notebook or catalogue.
 
 ### Fixed
 
+- The catalogue how-to documents `raw`'s default (the catalogue's folder), the forms `runs` takes, every geometry
+  and sample key with its unit, and adds the `roi` its samples example was missing.
 - The shared catalogue's hooks: a push is refused, saying why, when the checking interpreter cannot be run (it used
   to be whoever ran `setup`'s, possibly a private environment); when the read-only checkout fails to update, the
   pusher gets a warning instead of notebooks silently loading the old catalogue.
