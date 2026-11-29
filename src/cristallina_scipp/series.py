@@ -173,14 +173,38 @@ def run_overview(raw, runs=None, temperatures=None):
     return table
 
 
-def _peak(curve, shape):
+PEAK_SIGNIFICANCE = 3.0  # fitted height over its error, below which a run has no peak
+
+
+def _peak(curve, shape, run):
+    """The one-peak fit, or NaN, with a warning naming the reason, when it is not a peak in the scan.
+
+    `fit_peaks` always returns a fit (it seeds from the highest point when no
+    peak passes its prominence threshold), so on noise it latches onto one
+    point: a width below the scan step and a height within its error. Those,
+    and a centre on the scan's edge, are rejected.
+    """
+    x = curve.coords["readback"].values
+    step = np.nanmedian(np.abs(np.diff(x)))
     try:
-        return fit_peaks(curve, shape=shape, coord="readback")["p0"]
-    except ValueError:  # no peak found: keep the run, without fit values
-        xu, yu = curve.coords["readback"].unit, curve.unit
-        nan = lambda unit: sc.scalar(np.nan, variance=np.nan, unit=unit)  # noqa: E731
-        return sc.DataGroup({"center": nan(xu), "fwhm": nan(xu), "height": nan(yu),
-                             "area": nan(None if xu is None or yu is None else xu * yu)})
+        peak = fit_peaks(curve, shape=shape, coord="readback")["p0"]
+    except ValueError:
+        problem = "no peak found"
+    else:
+        c, w, h = peak["center"], peak["fwhm"], peak["height"]
+        if not np.nanmin(x) < c.value < np.nanmax(x):
+            problem = "the fitted centre is on the edge of the scan"
+        elif not w.value >= step:
+            problem = f"the fitted width {w.value:.3g} is below the scan step {step:.3g}"
+        elif not h.value > PEAK_SIGNIFICANCE * np.sqrt(h.variance):
+            problem = f"the fitted height is not {PEAK_SIGNIFICANCE:g} times its error"
+        else:
+            return peak
+    warnings.warn(f"run {run}: {problem}; fit values are NaN", stacklevel=3)
+    xu, yu = curve.coords["readback"].unit, curve.unit
+    nan = lambda unit: sc.scalar(np.nan, variance=np.nan, unit=unit)  # noqa: E731
+    return sc.DataGroup({"center": nan(xu), "fwhm": nan(xu), "height": nan(yu),
+                         "area": nan(None if xu is None or yu is None else xu * yu)})
 
 
 def run_series(scans, detector, i0=None, roi=None, *, labels=None, n_edge=3, shape="lorentzian",
@@ -242,7 +266,7 @@ def run_series(scans, detector, i0=None, roi=None, *, labels=None, n_edge=3, sha
         usable = curve[_usable(stack, run)]  # the stored curve keeps every step, NaN where the beam dropped
         integral = integrate(usable, n_edge=n_edge, coord="readback")
         mom = moments(usable - integral["background"].data, "step", coord="readback")
-        peak = _peak(usable, shape)
+        peak = _peak(usable, shape, run)
         measures.append({"integral": integral["area"], **{k: peak[k] for k in ("center", "fwhm", "height", "area")},
                          "centroid": mom["centroid"], "moment_fwhm": mom["fwhm"]})
         meta.append(run_readings(scans[run], temperatures))
@@ -288,6 +312,9 @@ def _summary(runs, measures, meta, labels, where):
     readings = sc.Dataset(stats, coords={"run": run, "statistic": sc.array(dims=["statistic"], values=list(STATISTICS))})
     coords = {"run": run} | {name: readings[name].data["statistic", 0].copy() for name in stats}
     shared = set.intersection(*(set(labels.get(r, {})) for r in runs)) if labels else set()
+    for name in sorted(set().union(*(labels.get(r, {}) for r in runs)) - shared) if labels else ():
+        lacking = sorted({str(labels.get(r, {}).get("group", r)) for r in runs if name not in labels.get(r, {})})
+        warnings.warn(f"label {name!r} is not a coordinate: {', '.join(lacking)} lack it", stacklevel=3)
     for name in sorted(shared):
         coords[name] = sc.array(dims=["run"], values=[labels[r][name] for r in runs], unit=None)
     for name in where[0]:

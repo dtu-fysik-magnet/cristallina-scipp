@@ -5,6 +5,7 @@ result and returns a corrected copy. Only the intensity measures (`integral`,
 `area`, `height`) change; positions and widths do not. The factors applied
 become coordinates of the summary, and `settings["corrections"]` lists the
 corrections in the order applied, so a saved series says what was done to it.
+Applying a correction a second time is an error.
 """
 
 import numpy as np
@@ -29,10 +30,12 @@ ATTENUATORS_AFTER_MONITOR = {
 
 
 def _record(series, name, **params):
+    done = series["settings"].get("corrections", "")
+    if name in done.split("; "):  # rerunning a notebook cell would apply it twice
+        raise ValueError(f"the {name} correction is already applied ({done}); start from the uncorrected series")
     out = series.copy()
     out["summary"] = series["summary"].copy()
     out["settings"] = series["settings"].copy()
-    done = out["settings"].get("corrections", "")
     out["settings"]["corrections"] = f"{done}; {name}" if done else name
     out["settings"].update({f"{name}_{k}": v for k, v in params.items()})
     return out

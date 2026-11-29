@@ -25,11 +25,18 @@ in an existing notebook or catalogue.
 - Catalogue errors on load are `ValueError`s naming the file and group (an unknown ROI was a bare `KeyError`).
 - `Catalogue.series` and `.split_series` skip, with a warning, runs not yet in `raw` and runs whose `scan.json` is
   still being written, instead of failing; `scan_state` tells which.
+- Applying `correct_transmission` or `correct_absorption` to a series it was already applied to is an error
+  (rerunning a notebook cell divided by the transmission twice).
+- A label given to only some of a series' groups, or misspelt in one, still is not a coordinate, but a warning now
+  names it and the groups that lack it.
 - Run metadata are now means over each run's steps, not the first step's values; the run overview uses the first
   and last steps. A reading missing from some runs of a series is NaN there instead of an error.
 
 ### Fixed
 
+- Run series give NaN fit values, with a warning saying why, for a run without a peak: a fit narrower than the scan
+  step, a height within 3 errors, or a centre on the scan's edge. On noise, the fit used to latch onto one point and
+  look like a real result.
 - `integrate` takes points in order of the x coordinate: a scan run downwards gave a negative integral (the fitted
   area stayed positive).
 - A step with no pulse in both the detector and I0 (beam dropped) no longer stops a series: `reduce_scan` gives it
