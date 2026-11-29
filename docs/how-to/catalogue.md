@@ -189,15 +189,26 @@ Several people edit the catalogue during a beamtime, often at once. A plain shar
 wins) and can be left broken by a typo. Keep it in git instead, with a check that refuses a broken version:
 
 ```sh
-cristallina-catalogue setup /sf/cristallina/data/p2xxxx/work --from my_catalogue.toml
+cristallina-catalogue setup /sf/cristallina/data/p2xxxx/work --from my_catalogue/ \
+    --python /path/to/shared/env/bin/python
 ```
+
+`--python` is the interpreter that checks every push, so it must be one every member of the group can run, with
+cristallina-scipp installed: a shared conda environment, not your own virtual environment. `setup` refuses one
+that cannot import cristallina-scipp, and a push is refused, saying why, if that interpreter later disappears.
 
 This creates two things in the work folder:
 
 - `catalogue.git`, a repository the whole group can push to. A push whose catalogue does not load (invalid TOML,
-  an undefined ROI, a run range in two `[[geometry]]` entries, a name defined twice) is refused, with the reason.
+  an undefined ROI, a group without a `roi`, a run range in two `[[geometry]]` entries, a name defined twice) is
+  refused, with the reason.
 - `catalogue/`, a read-only checkout that is updated after every accepted push. Notebooks load this folder, and
-  every saved series records its git commit as `catalogue_commit` (with `+modified` if it was changed by hand).
+  every saved series records its git commit as `catalogue_commit` (with `+modified` if it was changed by hand). If
+  the update fails, the push still goes in, and the pusher sees a warning with the command that fixes it.
+
+Start from a [folder of files](#split-it-into-files), one per series or per person. Two people who append groups to
+the end of the same file both change the same lines, and git cannot merge that without help; edits to different
+files never conflict.
 
 To change it, work in your own clone:
 
@@ -206,12 +217,26 @@ git clone /sf/cristallina/data/p2xxxx/work/catalogue.git ~/catalogue
 cd ~/catalogue
 # edit, then check before pushing
 cristallina-catalogue check .
-git commit -am "Add the 30 degree field series"
+git add .                      # includes new files, which commit -a would leave out
+git commit -m "Add the 30 degree field series"
 git pull --rebase && git push
 ```
 
-If someone else pushed first, `git pull --rebase` merges their change with yours; edits to different groups merge
-without conflicts. `check` also warns about runs listed in two groups and runs that are not in the raw folder (yet).
+`check` also warns about runs listed in two groups, runs that are not in the raw folder (yet), and a raw folder
+that does not exist.
+
+If `git pull --rebase` stops with a conflict, someone else changed the same lines:
+
+```sh
+git status                     # lists the conflicted file(s)
+# edit each: keep both versions between the <<<<<<< and >>>>>>> markers, delete the markers
+cristallina-catalogue check .
+git add <file>
+git rebase --continue
+git push
+```
+
+`git rebase --abort` returns to your version before the pull if you would rather start again.
 
 To find the catalogue a saved series was made with: `git show <catalogue_commit>:<file>` in any clone.
 

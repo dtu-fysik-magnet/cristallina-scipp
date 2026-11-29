@@ -117,3 +117,48 @@ def test_series_record_the_commit(tmp_path):
     assert cat.commit == ""  # not in git
     out = cat.series("field 0deg", cutoff=7.0, i0_cutoff=2.5, photon_energy=7.511)
     assert out["settings"]["catalogue_commit"] == ""
+
+
+def test_setup_needs_a_python_that_can_check(tmp_path, identity):
+    broken = tmp_path / "python"
+    broken.write_text("#!/bin/sh\nexit 1\n")
+    broken.chmod(0o755)
+    for python in (broken, tmp_path / "missing"):
+        with pytest.raises(ValueError, match="cannot import cristallina_scipp"):
+            catalogue.setup(tmp_path / "work", python=python)
+
+
+def test_hook_problems_reach_the_pusher(tmp_path, identity):
+    import sys
+
+    wrapper = tmp_path / "shared-python"  # stands in for a shared environment's interpreter
+    wrapper.write_text(f'#!/bin/sh\nexec "{sys.executable}" "$@"\n')
+    wrapper.chmod(0o755)
+    work = tmp_path / "work"
+    work.mkdir()
+    source = tmp_path / "start.toml"
+    source.write_text(testing.EXAMPLE_CATALOGUE)
+    deploy = catalogue.setup(work, source, python=wrapper)
+    mine = tmp_path / "mine"
+    git("clone", "-q", str(work / "catalogue.git"), str(mine), cwd=tmp_path)
+
+    def push(message):
+        (mine / "start.toml").write_text((mine / "start.toml").read_text() + f"\n# {message}\n")
+        git("commit", "-qam", message, cwd=mine)
+        return subprocess.run(["git", "push", "origin", "HEAD:main"], cwd=mine, capture_output=True, text=True)
+
+    deploy.rename(tmp_path / "moved")  # the checkout notebooks load cannot be updated
+    out = push("one")
+    assert out.returncode == 0 and "was NOT updated" in out.stderr
+
+    wrapper.unlink()  # the interpreter the check runs with is gone
+    out = push("two")
+    assert out.returncode != 0 and "push refused: the catalogue check needs" in out.stderr
+
+
+def test_check_says_when_raw_is_missing(tmp_path):
+    (tmp_path / "c.toml").write_text('raw = "nowhere"\n[rois]\n"p" = { left = 0, right = 4, bottom = 0, top = 4 }\n'
+                                     '[groups.g]\nruns = "1"\nroi = "p"\n')
+    errors, warnings = catalogue.check(tmp_path / "c.toml")
+    assert not errors and any("does not exist" in w for w in warnings)
+    assert catalogue.check(tmp_path / "c.toml", raw=False) == ([], [])

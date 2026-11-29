@@ -431,7 +431,7 @@ def check(path, raw=True) -> tuple[list[str], list[str]]:
     """Errors (the catalogue does not load) and warnings (it loads, but something looks wrong).
 
     Warnings: runs listed in two groups, and, with `raw`, runs a group lists
-    that the raw folder does not have (yet).
+    that the raw folder does not have (yet), or a raw folder that does not exist.
     """
     try:
         cat = Catalogue.load(path)
@@ -443,7 +443,9 @@ def check(path, raw=True) -> tuple[list[str], list[str]]:
             if run in seen:
                 warnings.append(f"run {run} is in groups {seen[run]!r} and {group!r}")
             seen.setdefault(run, group)
-    if raw and cat.raw.is_dir():
+    if raw and not cat.raw.is_dir():
+        warnings.append(f"raw folder {cat.raw} does not exist; the runs were not looked for")
+    elif raw:
         missing = sorted(r for r in seen if not (cat.raw / f"run{r:04}").exists())
         if missing:
             warnings.append(f"{len(missing)} listed run(s) not in {cat.raw}: {missing[:10]}{' ...' if len(missing) > 10 else ''}")
@@ -455,6 +457,8 @@ PRE_RECEIVE = """#!/bin/sh
 zero=0000000000000000000000000000000000000000
 while read old new ref; do
   [ "$new" = "$zero" ] && continue
+  [ -x "{python}" ] || {{ echo "push refused: the catalogue check needs {python}, which this account cannot run;" \
+    "rerun cristallina-catalogue setup --python with an interpreter everyone can use"; exit 1; }}
   tmp=$(mktemp -d) || exit 1
   git archive "$new" | tar -x -C "$tmp"
   "{python}" -m cristallina_scipp.catalogue check --no-raw "$tmp"
@@ -466,10 +470,16 @@ done
 
 POST_RECEIVE = """#!/bin/sh
 # Update the read-only checkout that notebooks load (installed by cristallina-catalogue setup).
+# The push is already accepted; if the update fails, say so to the pusher (stderr reaches them), since
+# notebooks would otherwise keep loading the old catalogue without a word.
 unset GIT_DIR GIT_WORK_TREE
-cd "{deploy}" || exit 1
-git -c safe.directory='*' pull -q --ff-only origin main
-chmod a-w -- *.toml 2>/dev/null
+if out=$(cd "{deploy}" 2>&1 && git -c safe.directory='*' pull -q --ff-only origin main 2>&1); then
+  cd "{deploy}" && chmod a-w -- *.toml 2>/dev/null
+else
+  echo "WARNING: your push is in, but {deploy}, which notebooks load, was NOT updated:" >&2
+  echo "$out" >&2
+  echo "Fix it with: git -C {deploy} pull --ff-only origin main" >&2
+fi
 exit 0
 """
 
@@ -505,7 +515,10 @@ def setup(work, source=None, python=None) -> Path:
     Args:
         work: The experiment's shared folder, e.g. `/sf/cristallina/data/p2xxxx/work`.
         source: An existing catalogue file or folder to start from; a starter file otherwise.
-        python: The interpreter the hook runs the check with; this one by default.
+        python: The interpreter the hook runs the check with, by default this one.
+            Every member's push runs it, so it must be one they can all execute,
+            with cristallina-scipp installed: a shared environment, not a
+            private virtual environment.
 
     Returns:
         The path of the checkout to load.
@@ -515,13 +528,22 @@ def setup(work, source=None, python=None) -> Path:
     import sys
     import tempfile
 
+    python = str(Path(python or sys.executable).absolute())
+    try:
+        check_import = subprocess.run([python, "-c", "import cristallina_scipp"], capture_output=True, text=True)
+        problem = (check_import.stderr.strip() or f"exit status {check_import.returncode}") \
+            if check_import.returncode else ""
+    except OSError as err:
+        problem = str(err)
+    if problem:
+        raise ValueError(f"{python} cannot import cristallina_scipp, so the hook could not check pushes: {problem}")
     work = Path(work).resolve()
     bare, deploy = work / "catalogue.git", work / "catalogue"
     for p in (bare, deploy):
         if p.exists():
             raise FileExistsError(f"{p} exists; refusing to overwrite it")
     _git("init", "-q", "--bare", "--shared=group", "-b", "main", str(bare))
-    hooks = {"pre-receive": PRE_RECEIVE.format(python=python or sys.executable),
+    hooks = {"pre-receive": PRE_RECEIVE.format(python=python),
              "post-receive": POST_RECEIVE.format(deploy=deploy)}
     for name, text in hooks.items():
         (bare / "hooks" / name).write_text(text)
@@ -550,8 +572,9 @@ def setup(work, source=None, python=None) -> Path:
 
 
 def main(argv=None):
-    """`cristallina-catalogue check PATH` or `cristallina-catalogue setup WORK [--from FILE]`."""
+    """`cristallina-catalogue check PATH` or `cristallina-catalogue setup WORK [--from FILE] [--python PYTHON]`."""
     import argparse
+    import sys
 
     parser = argparse.ArgumentParser(prog="cristallina-catalogue", description="Check or share a run catalogue.")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -561,6 +584,8 @@ def main(argv=None):
     p_setup = sub.add_parser("setup", help="create a shared git repository and read-only checkout in WORK")
     p_setup.add_argument("work")
     p_setup.add_argument("--from", dest="source", help="catalogue file or folder to start from")
+    p_setup.add_argument("--python", help="interpreter the hook checks pushes with, one every member can run "
+                                          "(default: this one)")
     args = parser.parse_args(argv)
     if args.command == "check":
         errors, warnings = check(args.path, raw=not args.no_raw)
@@ -571,7 +596,8 @@ def main(argv=None):
         if not errors:
             print(f"ok: {args.path}")
         return 1 if errors else 0
-    deploy = setup(args.work, args.source)
+    deploy = setup(args.work, args.source, args.python)
+    print(f"checked by:  {args.python or sys.executable}")
     print(f"clone with:  git clone {deploy.parent / 'catalogue.git'}\nload with:   Catalogue.load({str(deploy)!r})")
     return 0
 
