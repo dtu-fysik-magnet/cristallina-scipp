@@ -9,6 +9,13 @@ in an existing notebook or catalogue.
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-11-29
+
+Changes from the v0.1.0 review and the preparation for the next beamtime: temperatures and every other reading at
+each step, the field as a vector, a stricter catalogue, series that survive dropped beam and incomplete runs, and a
+template notebook whose sections run in any order. Read the **Changed** entries marked "In an existing notebook" or
+"In an existing catalogue" before upgrading a notebook or catalogue from 0.1.0.
+
 ### Added
 
 - `cristallina-catalogue check` warns about a group whose `sample` is not in `[samples]`, and about runs that no
@@ -28,13 +35,24 @@ in an existing notebook or catalogue.
 
 ### Changed
 
-- `fit_split` ranks its exploratory two-peak starts with a pseudo-Voigt (within about 1 % of the Voigt) and converges
-  the best two with the exact Voigt as before, which makes Voigt split fits about 2.5 times faster. Results agree
-  with the previous ones to well within their errors.
 - A group label named like a coordinate the series makes from the runs (`field`, `photon_energy`, `transmission`,
   `temperature_*`, `scan`, `roi_*`, ...) or `group` is an error on load; a typed-in `field = 1.0` used to replace
   the measured field silently. `run_series` refuses such labels too, and `add_field_angles` also refuses existing
   `field_tilt` and `field_along_zero`. **In an existing catalogue:** rename them, e.g. to `nominal_field`.
+- `field` is the measured B as a scipp `vector3` (T, magnet frame) on series summaries and curves and in
+  `readings`, replacing `field_x`, `field_y`, `field_z` and the |B| `field`. **In an existing notebook:**
+  `sc.norm(s.coords["field"])` for |B|, `s.coords["field"].fields.z` for a component,
+  `sc.dot(s.coords["field"], sc.vector([0, 0, 1]))` for the field along a direction. In `readings`, a vector's
+  min and max are per component. The run overview keeps `field_x`, `field_y`, `field_z` and calls |B| `field_norm`.
+- Unknown or missing keys in `[[geometry]]` and `[samples]` entries are errors on load, naming the file and entry. A
+  misspelt key (`alpah0`, `ofset`) used to be ignored, silently using the default and shifting reciprocal-space
+  maps; a misspelt `d0` failed only at the first map. **In an existing catalogue:** fix the keys the error names.
+- Every catalogue group needs a `roi`; write `roi = "full"` for the whole detector. A misspelt key (`rio = "A"`)
+  used to become a label and sum the whole detector without a word. **In an existing catalogue:** add
+  `roi = "full"` to groups that had no `roi`.
+- `fit_split` ranks its exploratory two-peak starts with a pseudo-Voigt (within about 1 % of the Voigt) and converges
+  the best two with the exact Voigt as before, which makes Voigt split fits about 2.5 times faster. Results agree
+  with the previous ones to well within their errors.
 - `[temperatures]` names must be plain identifiers other than `setpoint`, and one channel gets one name.
 - Template notebook: `TEMPERATURE = None` (the default) takes the catalogue's first `[temperatures]` name, since a
   named channel has no `temperature_<channel>`; a thermometer the series lacks is an error listing those it has.
@@ -42,22 +60,11 @@ in an existing notebook or catalogue.
   of it) gets NaN measures and a warning instead of stopping the whole series; its curve and readings are kept. A
   run with no beam at all is left out of `run_series` and `split_series` with a warning (`reduce_scan` raises
   `NoBeam`, a `ValueError`, for it); a series where no run has beam is an error.
-- `field` is the measured B as a scipp `vector3` (T, magnet frame) on series summaries and curves and in
-  `readings`, replacing `field_x`, `field_y`, `field_z` and the |B| `field`. **In an existing notebook:**
-  `sc.norm(s.coords["field"])` for |B|, `s.coords["field"].fields.z` for a component,
-  `sc.dot(s.coords["field"], sc.vector([0, 0, 1]))` for the field along a direction. In `readings`, a vector's
-  min and max are per component. The run overview keeps `field_x`, `field_y`, `field_z` and calls |B| `field_norm`.
 - Template notebook: the setup cell checks that the configured groups and fluorescence run exist, listing the
   catalogue's groups if not. Every later section runs on its own, in any order: series are reduced once and reused,
   and sections 3 and 4 save their own results (section 6 now shows what a saved file records). Copies of the old
   template keep working; to adopt this, start a fresh copy and move your configuration cell over.
-- Unknown or missing keys in `[[geometry]]` and `[samples]` entries are errors on load, naming the file and entry. A
-  misspelt key (`alpah0`, `ofset`) used to be ignored, silently using the default and shifting reciprocal-space
-  maps; a misspelt `d0` failed only at the first map. **In an existing catalogue:** fix the keys the error names.
 - `numpy>=2.0` is required (`np.trapezoid`).
-- Every catalogue group needs a `roi`; write `roi = "full"` for the whole detector. A misspelt key (`rio = "A"`)
-  used to become a label and sum the whole detector without a word. **In an existing catalogue:** add
-  `roi = "full"` to groups that had no `roi`.
 - Catalogue errors on load are `ValueError`s naming the file and group (an unknown ROI was a bare `KeyError`).
 - `Catalogue.series` and `.split_series` skip, with a warning, runs not yet in `raw` and runs whose `scan.json` is
   still being written, instead of failing; `scan_state` tells which.
