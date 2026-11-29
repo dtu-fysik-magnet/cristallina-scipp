@@ -118,7 +118,9 @@ def integrate(da, n_edge=3, coord=None) -> sc.DataGroup:
     The background is a least-squares line through the first and last
     `n_edge` points; the area is the trapezoid integral of the curve minus that
     line. Nothing is clipped: on a curve with no peak the result scatters
-    around zero, as it should.
+    around zero, as it should. The points are taken in order of the x
+    coordinate, so a scan run downwards (or with steps out of order) gives
+    the same area as one run upwards.
 
     Every step is linear in the data, so the variances of `da` (if any) are
     propagated exactly, including the uncertainty of the background line.
@@ -135,7 +137,8 @@ def integrate(da, n_edge=3, coord=None) -> sc.DataGroup:
     """
     (dim,) = da.dims
     coord = coord or dim
-    x = da.coords[coord].values.astype(float)
+    order = np.argsort(da.coords[coord].values, kind="stable")
+    x = da.coords[coord].values.astype(float)[order]
     n = x.size
     if n < 2 * n_edge + 1:
         raise ValueError(f"{n} points is too few for n_edge={n_edge}")
@@ -145,13 +148,15 @@ def integrate(da, n_edge=3, coord=None) -> sc.DataGroup:
     to_background[:, edges] = design @ np.linalg.pinv(design[edges])
     trapezoid = np.trapezoid(np.eye(n), x=x, axis=1)  # area = trapezoid @ y
     weights = trapezoid @ (np.eye(n) - to_background)
-    y = da.values.astype(float)
-    variance = None if da.variances is None else float(weights**2 @ da.variances)
+    y = da.values.astype(float)[order]
+    variance = None if da.variances is None else float(weights**2 @ da.variances[order])
+    background = np.empty(n)
+    background[order] = to_background @ y  # back in the caller's order
     xu, yu = da.coords[coord].unit, da.unit
     area_unit = None if xu is None or yu is None else xu * yu
     return sc.DataGroup({
         "area": sc.scalar(float(weights @ y), variance=variance, unit=area_unit),
         "background": sc.DataArray(
-            sc.array(dims=[dim], values=to_background @ y, unit=yu), coords={coord: da.coords[coord]}
+            sc.array(dims=[dim], values=background, unit=yu), coords={coord: da.coords[coord]}
         ),
     })

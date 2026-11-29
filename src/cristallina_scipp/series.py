@@ -218,9 +218,10 @@ def run_series(scans, detector, i0=None, roi=None, *, labels=None, n_edge=3, sha
         if i0 is not None:  # per unit of I0, in I0's own unit (keV for the JF I0 detector)
             i0_unit = stack.coords["i0"].unit
             curve = curve / (stack.coords["i0"] / sc.scalar(1.0, unit=i0_unit))
-        integral = integrate(curve, n_edge=n_edge, coord="readback")
-        mom = moments(curve - integral["background"].data, "step", coord="readback")
-        peak = _peak(curve, shape)
+        usable = curve[_usable(stack, run)]  # the stored curve keeps every step, NaN where the beam dropped
+        integral = integrate(usable, n_edge=n_edge, coord="readback")
+        mom = moments(usable - integral["background"].data, "step", coord="readback")
+        peak = _peak(usable, shape)
         measures.append({"integral": integral["area"], **{k: peak[k] for k in ("center", "fwhm", "height", "area")},
                          "centroid": mom["centroid"], "moment_fwhm": mom["fwhm"]})
         meta.append(run_readings(scans[run], temperatures))
@@ -231,6 +232,17 @@ def run_series(scans, detector, i0=None, roi=None, *, labels=None, n_edge=3, sha
                          temperatures=_names(temperatures), **reduce_kwargs)
     return sc.DataGroup({"summary": summary, "readings": readings, "curves": sc.DataGroup(curves),
                          "settings": settings})
+
+
+def _usable(stack, run):
+    """Steps with pulses and a positive I0, as a mask along `step`; a warning names the others."""
+    good = stack.coords["n_pulses"].values > 0
+    if "i0" in stack.coords:
+        good &= stack.coords["i0"].values > 0
+    if not good.all():
+        warnings.warn(f"run {run}: steps {np.flatnonzero(~good).tolist()} have no pulses or no I0; "
+                      "left out of its measures", stacklevel=3)
+    return sc.array(dims=["step"], values=good)
 
 
 def _where(roi, stack, scan):
@@ -341,6 +353,7 @@ def split_series(scans, detector, i0=None, roi=None, *, labels=None, axis="x", t
     for run in runs:
         r = roi.get(run) if isinstance(roi, dict) else roi
         stack = reduce_scan(scans[run], detector, i0, roi=r, **reduce_kwargs)
+        stack = stack[_usable(stack, run)]
         if to_q is not None:
             if "i0" not in stack.coords:
                 stack.coords["i0"] = sc.ones(dims=["step"], shape=[stack.sizes["step"]])

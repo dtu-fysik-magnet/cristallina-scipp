@@ -8,6 +8,8 @@ results as labelled scipp objects.
 from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 
+import warnings
+
 import jungfrau_utils
 import numpy as np
 import scipp as sc
@@ -30,6 +32,11 @@ class ROI:
     top: int
     name: str | None = field(default=None, compare=False)
 
+    def __post_init__(self):  # negative bounds would count from the far edge in numpy slicing
+        if not (0 <= self.left < self.right and 0 <= self.bottom < self.top):
+            raise ValueError(f"ROI {self.name or ''} needs 0 <= left < right and 0 <= bottom < top, got "
+                             f"left={self.left}, right={self.right}, bottom={self.bottom}, top={self.top}")
+
     @property
     def rows(self):
         return slice(self.bottom, self.top)
@@ -51,7 +58,7 @@ class ROI:
         return replace(self, left=self.left + x, right=self.right + x, bottom=self.bottom + y, top=self.top + y)
 
     def expand(self, x=0, y=0) -> "ROI":
-        """A copy grown by `x` pixels left and right and `y` pixels up and down."""
+        """A copy grown by `x` pixels left and right and `y` pixels up and down; an error past pixel 0."""
         return replace(self, left=self.left - x, right=self.right + x, bottom=self.bottom - y, top=self.top + y)
 
 _DIMS = {1: ("pulse",), 2: ("pulse", "x"), 3: ("pulse", "y", "x")}
@@ -187,6 +194,10 @@ def reduce_scan(
             dimensionless for a scalar channel.
         batch_size: Pulses per read.
 
+    A step with no pulse in both the detector and `i0` (the beam dropped) is
+    kept, with NaN image and I0 and `n_pulses` 0, and a warning; series
+    leave such steps out.
+
     Returns:
         A DataArray with coords `readback` and `n_pulses` (step), `i0`
             (step, only if given), `y`/`x` pixel indices, and a scalar
@@ -203,19 +214,34 @@ def reduce_scan(
     rows, cols = (roi.rows, roi.cols) if roi is not None else (slice(None), slice(None))
     names = (detector,) if i0 is None else (detector, i0)
     images, i0_sums, n_pulses = [], [], []
+    i0_image = False
     for i in range(len(scan)):
         with _open(scan, i) as data:
             sub = data[names]
             sub.drop_missing(show_stats=False)
+            n_pulses.append(sub[detector].nvalid)
+            if i0 is not None:
+                i0_image = i0_image or _ndim(sub[i0]) > 1
+            if n_pulses[-1] == 0:  # the beam dropped, or the detectors share no pulses
+                warnings.warn(f"{getattr(scan, 'fname', 'scan')} step {i}: no pulse in both "
+                              f"{' and '.join(names)}; its image and I0 are NaN", stacklevel=2)
+                images.append(None)
+                i0_sums.append(np.nan)
+                continue
             images.append(_batched_sum(sub[detector], cutoff, upper_cutoff, rows, cols, batch_size))
             if i0 is not None:
                 i0_sums.append(np.sum(_batched_sum(sub[i0], i0_cutoff, None, slice(None), slice(None), batch_size)))
-                i0_image = _ndim(sub[i0]) > 1
-            n_pulses.append(sub[detector].nvalid)
 
-    values = np.stack(images)
+    shapes = {np.shape(im) for im in images if im is not None}
+    if not shapes:
+        raise ValueError(f"{getattr(scan, 'fname', 'scan')}: no step has a pulse in both {' and '.join(names)}")
+    (shape,) = shapes
+    values = np.stack([np.full(shape, np.nan) if im is None else im for im in images])
     _, ny, nx = values.shape
     y0, x0 = rows.start or 0, cols.start or 0
+    if roi is not None and (rows.stop - y0, cols.stop - x0) != (ny, nx):
+        raise ValueError(f"ROI {getattr(roi, 'name', None) or roi} reaches past the detector's edge "
+                         f"({ny} x {nx} pixels of it are on the detector)")
     coords = {
         "readback": sc.array(dims=["step"], values=readbacks, unit=readback_unit),
         "n_pulses": sc.array(dims=["step"], values=n_pulses, unit=None),
