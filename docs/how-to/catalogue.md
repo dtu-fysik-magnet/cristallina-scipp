@@ -14,8 +14,9 @@ Only what the data files do not record:
 - **`[[geometry]]`**: detector calibration by run range, with the keywords of
   [`geometry_from_step`][cristallina_scipp.angles.geometry_from_step]. Add an entry whenever the detector is
   recalibrated.
-- **`[groups."name"]`**: runs that belong together, with `runs`, an optional `roi`, and any labels you want as
-  coordinates later (`sample`, `reflection`, `field_angle`, `note`, ...).
+- **`[groups."name"]`**: runs that belong together, with `runs`, a `roi` (`roi = "full"` for the whole detector),
+  and any labels you want as coordinates later (`sample`, `reflection`, `note`, ...). The `roi` is required so that
+  a misspelt key fails on load instead of becoming a label while the whole detector is summed.
 
 Energy, field and transmission are read from each run's files by
 [`run_metadata`][cristallina_scipp.series.run_metadata], so they are not typed in.
@@ -27,7 +28,12 @@ Energy, field and transmission are read from each run's files by
 ## Run ranges
 
 `runs` takes inclusive ranges: `"467-486, 525-533"`. Python's `range(501, 507)` stops at 506, so neighbouring
-`range` calls that share an end point put that run in two series. Write the first and last run of the group.
+`range` calls that share an end point put that run in two series. Write the first and last run of the group. En
+dashes pasted from the elog (`467–486`) are read as hyphens; a range running backwards is an error.
+
+A group can list runs that are not taken yet. [`series`][cristallina_scipp.catalogue.Catalogue.series] skips, with a
+warning, runs not yet in `raw` and runs whose `scan.json` is still being written (on Ra it becomes valid JSON only
+when the scan ends), so a series can be rerun while its group is being measured.
 
 ## A peak that moves
 

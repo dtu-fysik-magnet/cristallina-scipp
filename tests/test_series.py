@@ -94,7 +94,7 @@ def test_catalogue_lookups(catalogue):
 
 def test_catalogue_rejects_unknown_roi(tmp_path):
     (tmp_path / "bad.toml").write_text('[groups.g]\nruns = "1-2"\nroi = "nope"\n')
-    with pytest.raises(KeyError, match="nope"):
+    with pytest.raises(ValueError, match="bad.toml: group 'g'.*'nope'"):
         cs.Catalogue.load(tmp_path / "bad.toml")
 
 

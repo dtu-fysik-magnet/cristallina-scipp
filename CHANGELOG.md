@@ -19,6 +19,12 @@ in an existing notebook or catalogue.
 
 ### Changed
 
+- Every catalogue group needs a `roi`; write `roi = "full"` for the whole detector. A misspelt key (`rio = "A"`)
+  used to become a label and sum the whole detector without a word. **In an existing catalogue:** add
+  `roi = "full"` to groups that had no `roi`.
+- Catalogue errors on load are `ValueError`s naming the file and group (an unknown ROI was a bare `KeyError`).
+- `Catalogue.series` and `.split_series` skip, with a warning, runs not yet in `raw` and runs whose `scan.json` is
+  still being written, instead of failing; `scan_state` tells which.
 - Run metadata are now means over each run's steps, not the first step's values; the run overview uses the first
   and last steps. A reading missing from some runs of a series is NaN there instead of an error.
 
@@ -30,6 +36,9 @@ in an existing notebook or catalogue.
   NaN with a warning, and series leave it, and steps with no I0, out of each run's measures.
 - An ROI with negative bounds, e.g. from `ROI.expand` near pixel 0, is an error instead of reading pixels from the far
   edge; so is an ROI reaching past the detector's edge, which was silently cut.
+- Run ranges: a backwards range (`"486-467"`) or an empty group is an error on load instead of an empty series; en
+  dashes pasted from the elog and trailing commas are accepted; a malformed range names itself.
+- `run_overview` lists a run whose `scan.json` is still being written instead of failing on it.
 
 ## [0.1.0] - 2026-11-28
 

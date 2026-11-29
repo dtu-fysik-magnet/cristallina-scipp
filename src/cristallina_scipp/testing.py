@@ -238,6 +238,7 @@ stt0 = -0.09935076
 
 [groups."fluorescence"]
 runs = "45"
+roi = "full"
 note = "energy scan across the edge, fluorescence window"
 
 [groups."energy 0T"]

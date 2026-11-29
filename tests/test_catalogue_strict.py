@@ -1,0 +1,65 @@
+"""Catalogue mistakes fail on load, naming the file and group; runs still being taken are skipped."""
+
+import pytest
+
+import cristallina_scipp as cs
+from cristallina_scipp import testing
+from cristallina_scipp.catalogue import parse_runs
+
+BASE = """raw = "raw"
+[rois]
+"peak" = { left = 0, right = 64, bottom = 22, top = 38 }
+"""
+
+
+def load(tmp_path, text):
+    (tmp_path / "experiment.toml").write_text(BASE + text)
+    return cs.Catalogue.load(tmp_path / "experiment.toml")
+
+
+def test_run_ranges_from_the_elog():
+    assert parse_runs("467–470, 480,") == [467, 468, 469, 470, 480]  # en dash, trailing comma
+    for bad, match in (("486-467", "runs backwards"), ("467-48b", "not a run"), ("", "lists no runs"),
+                       ([], "lists no runs"), (4.5, "expected a run number")):
+        with pytest.raises(ValueError, match=match):
+            parse_runs(bad)
+
+
+@pytest.mark.parametrize("group, match", [
+    ('runs = "1-3"\nrio = "peak"', 'has no roi; name one, or write roi = "full"'),  # the typo summed the detector
+    ('roi = "peak"', "has no runs"),
+    ('runs = "3-1"\nroi = "peak"', "runs backwards"),
+    ('runs = "1-3"\nroi = "paek"', "which \\[rois\\] does not define"),
+    ('runs = "1-3"\nroi = { "1-2" = "peak" }', "no ROI for run 3"),
+])
+def test_group_mistakes_name_the_file_and_group(tmp_path, group, match):
+    with pytest.raises(ValueError, match=f"experiment.toml: group 'g'.*{match}"):
+        load(tmp_path, f'[groups."g"]\n{group}\n')
+
+
+def test_roi_mistakes_name_the_roi(tmp_path):
+    with pytest.raises(ValueError, match="experiment.toml: ROI 'wide'.*0 <= left"):
+        load(tmp_path, '"wide" = { left = -5, right = 64, bottom = 22, top = 38 }\n')
+    with pytest.raises(ValueError, match="experiment.toml: ROI 'typo'.*give left, right, bottom, top"):
+        load(tmp_path, '"typo" = { left = 0, rigth = 64, bottom = 22, top = 38 }\n')
+
+
+def test_full_detector_is_explicit(tmp_path):
+    cat = load(tmp_path, '[groups."fluorescence"]\nruns = "1"\nroi = "full"\n')
+    assert cat.roi("fluorescence", 1) is None and "roi" not in cat.labels("fluorescence")
+
+
+def test_runs_still_being_taken_are_skipped(tmp_path):
+    for run in (1, 2):
+        testing.rocking_scan(tmp_path / "raw", run=run, seed=run)
+    scan_json = testing.rocking_scan(tmp_path / "raw", run=3, seed=3)
+    scan_json.write_text(scan_json.read_text()[:500])  # as on Ra mid-scan: not yet valid JSON
+    cat = load(tmp_path, '[groups."field"]\nruns = "1-4"\nroi = "peak"\n')  # 4 is not taken yet
+
+    assert cs.scan_state(scan_json) == "still being written"
+    assert cat.overview().loc[3, "status"] == "still being written"
+    with pytest.warns(UserWarning) as caught:
+        out = cat.series("field", cutoff=7.0, i0_cutoff=2.5)
+    messages = [str(w.message) for w in caught]
+    assert "runs [3] skipped: still being written" in messages and "runs [4] skipped: not in raw" in messages
+    assert out["summary"].coords["run"].values.tolist() == [1, 2]
