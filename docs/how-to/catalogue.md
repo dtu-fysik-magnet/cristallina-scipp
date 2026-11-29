@@ -8,12 +8,15 @@ be compared because they start from the same definitions.
 
 Only what the data files do not record:
 
-- **`raw`**: the folder with the `runNNNN` directories, absolute or relative to the catalogue file.
+- **`raw`**: the folder with the `runNNNN` directories, absolute or relative to the catalogue file (or folder);
+  without it, the catalogue's own folder.
 - **`[rois]`**: named ROIs, `{ left, right, bottom, top }` in pixels (rows `bottom:top`, columns `left:right`, as
   [`ROI`][cristallina_scipp.ROI]).
 - **`[[geometry]]`**: detector calibration by run range, with the keywords of
-  [`geometry_from_step`][cristallina_scipp.angles.geometry_from_step]. Add an entry whenever the detector is
-  recalibrated.
+  [`geometry_from_step`][cristallina_scipp.angles.geometry_from_step]: `runs`, the direct-beam pixel `x0`, `y0`, the
+  distance `d0` and detector-translation zero `z0` in metres, the arm-angle zero `stt0` in degrees, and optionally
+  `pixel_size` in metres (75 µm by default). All five constants are required, and any other key is an error, so a
+  typo cannot silently fall back to a default. Add an entry whenever the detector is recalibrated.
 - **`[groups."name"]`**: runs that belong together, with `runs`, a `roi` (`roi = "full"` for the whole detector),
   and any labels you want as coordinates later (`sample`, `reflection`, `note`, ...). The `roi` is required so that
   a misspelt key fails on load instead of becoming a label while the whole detector is summed.
@@ -27,7 +30,8 @@ Energy, field and transmission are read from each run's files by
 
 ## Run ranges
 
-`runs` takes inclusive ranges: `"467-486, 525-533"`. Python's `range(501, 507)` stops at 506, so neighbouring
+`runs` takes inclusive ranges: `"467-486, 525-533"`, a single run number (`runs = 470`), or a list of either
+(`runs = [470, "480-486"]`). Python's `range(501, 507)` stops at 506, so neighbouring
 `range` calls that share an end point put that run in two series. Write the first and last run of the group. En
 dashes pasted from the elog (`467–486`) are read as hyphens; a range running backwards is an error.
 
@@ -76,16 +80,21 @@ holds the arguments of `cristallina.rsm.Sample`, and groups refer to it by their
 [samples."S1"]
 lattice = { a = 0.694, b = 0.694, c = 0.6068, alp = 90, bet = 90, gam = 90 }   # nm, degrees
 surface_normal = [1, 0, 0]
-alpha0 = 45.7      # mounting offsets, degrees
+alpha0 = 45.7      # mounting offsets, degrees (ov0 too, 0 by default)
 chi0 = -0.53
-offset = 0.0       # added to the rocking readback to give alpha
+offset = 0.0       # added to the rocking readback to give alpha, degrees
+note = "remounted after the 3 T runs"
 
 [groups."energy 0T"]
 runs = "467-486"
+roi = "peak A"
 sample = "S1"
 ```
 
-A remounted or realigned sample gets a new entry. The detector for each run comes from `[[geometry]]` and the run's
+The keys are `lattice` (all six of `a`, `b`, `c`, `alp`, `bet`, `gam`), `surface_normal` (`[0, 0, 1]` by default),
+`alpha0`, `ov0`, `chi0` and `offset` (0 by default), the two field directions below, and a free-text `note`; any
+other key is an error on load. `cristallina-catalogue check` warns about a group whose `sample` is not in
+`[samples]`, and about runs no `[[geometry]]` entry covers. A remounted or realigned sample gets a new entry. The detector for each run comes from `[[geometry]]` and the run's
 motor positions ([`cat.detector(run)`][cristallina_scipp.catalogue.Catalogue.detector]), and
 [`cat.to_q(run, stack, reflection)`][cristallina_scipp.catalogue.Catalogue.to_q] adds h, k, l and the strain and
 tilts around a reflection to a reduced run.
