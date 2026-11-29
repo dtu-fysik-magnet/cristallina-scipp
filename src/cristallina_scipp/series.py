@@ -98,14 +98,34 @@ def run_metadata(scan, temperatures=None, steps=None) -> dict[str, sc.Variable]:
     return {name: v.mean() for name, v in run_readings(scan, temperatures, steps).items()}
 
 
+def scan_state(path) -> str:
+    """Whether a run's `meta/scan.json` can be analysed yet.
+
+    Returns:
+        `"ok"`; `"not in raw"` when there is no such file; or `"still being written"`
+            when it is not yet valid JSON (on Ra, `scan.json` is written in full only
+            when the scan ends).
+    """
+    path = Path(path)
+    if not path.exists():
+        return "not in raw"
+    try:
+        info = json.loads(path.read_text())
+        info["scan_files"], info["scan_parameters"]  # noqa: B018 -- present in every finished scan.json
+    except (json.JSONDecodeError, KeyError, TypeError):
+        return "still being written"
+    return "ok"
+
+
 def run_overview(raw, runs=None, temperatures=None):
     """One row per run in a raw-data folder: what was scanned, and at which energy, field, transmission and temperature.
 
     Reads each `run*/meta/scan.json` and the PVs of the first and last steps
     ([`run_metadata`][cristallina_scipp.series.run_metadata], their mean),
     which keeps it quick for hundreds of runs. A run without a
-    `scan.json` yet (still being written) or with unreadable files is listed
-    with its `status` instead of being skipped, so gaps are visible.
+    `scan.json` yet, one whose `scan.json` is still being written (see
+    [`scan_state`][cristallina_scipp.series.scan_state]), or one with unreadable
+    files is listed with its `status` instead of being skipped, so gaps are visible.
 
     Args:
         raw: Folder that holds the `runNNNN` directories.
@@ -127,8 +147,9 @@ def run_overview(raw, runs=None, temperatures=None):
         if runs is not None and run not in runs:
             continue
         path = run_dir / "meta" / "scan.json"
-        if not path.exists():
-            rows[run] = {"status": "no scan.json"}
+        state = scan_state(path)
+        if state != "ok":
+            rows[run] = {"status": "no scan.json" if state == "not in raw" else state}
             continue
         info = json.loads(path.read_text())
         readbacks = [r[0] for r in info.get("scan_readbacks", []) if r]

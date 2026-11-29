@@ -33,8 +33,9 @@ reflection = "A"
 note = "energy scan at 0 T"
 ```
 
-Any key in a group other than `runs` and `roi` is a label: it becomes a
-coordinate of the [`run_series`][cristallina_scipp.series.run_series] result.
+Every group needs a `roi`, `"full"` for the whole detector. Any other key
+besides `runs` is a label: it becomes a coordinate of the
+[`run_series`][cristallina_scipp.series.run_series] result.
 `roi` can also map run ranges to ROI names, for peaks that move with field:
 `roi = { "781-786" = "600 0T", "787-789" = "600 0.6T" }`.
 
@@ -42,6 +43,16 @@ A catalogue can also be a folder of TOML files, read as one: people working
 on different series then edit different files. For keeping it in git during
 an experiment, see `cristallina-catalogue setup` and the how-to.
 """
+
+import hashlib
+import subprocess
+import tomllib
+import warnings
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from .load import ROI
+from .series import scan_state
 
 SECTIONS = {"raw", "rois", "geometry", "groups", "samples", "temperatures"}
 
@@ -78,7 +89,7 @@ def _merge(files):
                     raise ValueError(f"{f.name}: temperatures.{name} = {value!r}; give a LakeShore channel or a PV name")
                 doc[section][name], origin[section, name] = value, f.name
         doc["geometry"].extend(part.get("geometry", []))
-    return doc
+    return doc, origin
 
 
 def _digest(files, single):
@@ -101,25 +112,34 @@ def _git_commit(folder):
         return ""
     return commit + ("+modified" if dirty else "")
 
-import hashlib
-import subprocess
-import tomllib
-from dataclasses import dataclass, field
-from pathlib import Path
-
-from .load import ROI
-
 
 def parse_runs(spec) -> list[int]:
-    """Run numbers from `"467-486, 525-533, 540"` (ranges inclusive), an int, or a list of either."""
+    """Run numbers from `"467-486, 525-533, 540"` (ranges inclusive), an int, or a list of either.
+
+    En and em dashes count as hyphens (they come with text pasted from the elog), and a trailing
+    comma is ignored; a range running backwards, or a spec listing no runs, is an error.
+    """
+    if isinstance(spec, bool) or not isinstance(spec, (int, str, list)):
+        raise ValueError(f"runs = {spec!r}: expected a run number, a string like \"467-486, 540\", or a list")
     if isinstance(spec, int):
         return [spec]
     if isinstance(spec, list):
-        return [r for item in spec for r in parse_runs(item)]
-    runs = []
-    for part in str(spec).split(","):
-        lo, _, hi = part.strip().partition("-")
-        runs.extend(range(int(lo), int(hi or lo) + 1))
+        runs = [r for item in spec for r in parse_runs(item)]
+    else:
+        runs = []
+        for part in spec.replace("\u2013", "-").replace("\u2014", "-").split(","):
+            if not part.strip():
+                continue
+            lo, _, hi = part.strip().partition("-")
+            try:
+                lo, hi = int(lo), int(hi or lo)
+            except ValueError:
+                raise ValueError(f"runs = {spec!r}: {part.strip()!r} is not a run or a range of runs") from None
+            if lo > hi:
+                raise ValueError(f"runs = {spec!r}: {part.strip()!r} runs backwards")
+            runs.extend(range(lo, hi + 1))
+    if not runs:
+        raise ValueError(f"runs = {spec!r} lists no runs")
     return runs
 
 
@@ -150,9 +170,14 @@ class Catalogue:
         """
         path = Path(path).resolve()
         files = _files(path)
-        doc = _merge(files)
+        doc, origin = _merge(files)
         folder = path if path.is_dir() else path.parent
-        rois = {name: ROI(**limits, name=name) for name, limits in doc["rois"].items()}
+        rois = {}
+        for name, limits in doc["rois"].items():
+            try:
+                rois[name] = ROI(**limits, name=name)
+            except (TypeError, ValueError) as err:
+                raise ValueError(f"{origin['rois', name]}: ROI {name!r}: {err}; give left, right, bottom, top") from None
         geometry = []
         for entry in doc["geometry"]:
             entry = dict(entry)
@@ -166,10 +191,17 @@ class Catalogue:
                   temperatures=doc["temperatures"],
                   geometry_ranges=geometry,
                   path=path, sha256=_digest(files, not path.is_dir()), commit=_git_commit(folder))
-        for name in groups:  # fail on load, not halfway through a series
-            for run in cat.runs(name):
-                if "roi" in groups[name]:
+        for name, group in groups.items():  # fail on load, not halfway through a series
+            where = f"{origin['groups', name]}: group {name!r}"
+            if "runs" not in group:
+                raise ValueError(f"{where} has no runs")
+            if "roi" not in group:  # a misspelt roi key would otherwise become a label, and sum the whole detector
+                raise ValueError(f'{where} has no roi; name one, or write roi = "full" for the whole detector')
+            try:
+                for run in cat.runs(name):
                     cat.roi(name, run)
+            except (KeyError, ValueError) as err:
+                raise ValueError(f"{where}: {err.args[0]}") from None
         return cat
 
     def runs(self, group) -> list[int]:
@@ -181,9 +213,9 @@ class Catalogue:
         return {k: v for k, v in self.groups[group].items() if k not in ("runs", "roi")}
 
     def roi(self, group, run) -> ROI | None:
-        """The ROI for `run` in `group`, or None if the group names none."""
-        spec = self.groups[group].get("roi")
-        if spec is None:
+        """The ROI for `run` in `group`, or None for `roi = "full"` (the whole detector)."""
+        spec = self.groups[group]["roi"]
+        if spec == "full":
             return None
         if isinstance(spec, dict):
             names = [name for runs, name in spec.items() if run in parse_runs(runs)]
@@ -260,14 +292,22 @@ class Catalogue:
 
     def _collect(self, groups):
         groups = [groups] if isinstance(groups, str) else list(groups)
-        scans, rois, labels = {}, {}, {}
+        scans, rois, labels, skipped = {}, {}, {}, {}
         for group in groups:
             for run in self.runs(group):
                 if run in scans:
                     raise ValueError(f"run {run} is in group {group!r} and in {labels[run]['group']!r}")
+                state = scan_state(self.scan_path(run))
+                if state != "ok":
+                    skipped.setdefault(state, []).append(run)
+                    continue
                 scans[run] = self.scan(run)
                 rois[run] = self.roi(group, run)
                 labels[run] = {"group": group, **self.labels(group)}
+        for state, runs in skipped.items():  # live analysis: the newest run of a group is often still being taken
+            warnings.warn(f"runs {runs} skipped: {state}", stacklevel=3)
+        if not scans:
+            raise ValueError(f"no complete run in {', '.join(map(repr, groups))}")
         return groups, scans, rois, labels
 
     def _provenance(self, out, groups):
