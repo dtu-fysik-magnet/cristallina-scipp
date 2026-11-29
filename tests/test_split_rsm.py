@@ -8,6 +8,8 @@ from cristallina_scipp import testing
 from cristallina_scipp.rsm import _basis, histogram, local_coords
 from cristallina_scipp.split import fit_split
 
+pytestmark = pytest.mark.slow
+
 LATTICE = {"a": 0.5, "b": 0.5, "c": 0.7, "alp": 90, "bet": 90, "gam": 90}
 
 

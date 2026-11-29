@@ -7,6 +7,8 @@ import scipp as sc
 import cristallina_scipp as cs
 from cristallina_scipp import testing
 
+pytestmark = pytest.mark.slow
+
 KW = dict(cutoff=7.0, i0_cutoff=2.5, photon_energy=7.511)
 
 

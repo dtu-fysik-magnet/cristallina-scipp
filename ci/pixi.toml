@@ -37,4 +37,4 @@ nbformat = "*"
 cristallina-scipp = { path = "..", editable = true, extras = ["rsm"] }
 
 [tasks]
-test = { cmd = "pytest -ra -n auto --durations=15 --deselect tests/test_docs_scripts.py", cwd = ".." }
+test = { cmd = "pytest -ra -n auto --maxschedchunk 1 --durations=15 --deselect tests/test_docs_scripts.py", cwd = ".." }
