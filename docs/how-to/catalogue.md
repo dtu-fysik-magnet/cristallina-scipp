@@ -56,7 +56,7 @@ series = cat.series("energy 0T", cutoff=7.0, i0_cutoff=2.5, photon_energy=7.511)
 ## Keep it up to date
 
 [`cat.overview()`][cristallina_scipp.catalogue.Catalogue.overview] lists every run in `raw` with what it scanned, its
-energy, field and transmission, and the group(s) it belongs to. Runs with an empty `group` are the ones still to
+energy, field, transmission and temperatures, and the group(s) it belongs to. Runs with an empty `group` are the ones still to
 describe; `status` flags runs still being written and runs a group lists that are not in `raw`. The
 [experiment template](https://github.com/dtu-fysik-magnet/cristallina-scipp/blob/main/notebooks/experiment_template.ipynb)
 starts with this table.
@@ -107,6 +107,65 @@ from vertical, and `field_angle` measures that tilt directly.
 of B out of that plane; both are NaN for fields below 0.01 T. Don't also give the groups a `field_angle` label: the
 measured one takes that name. For a series built without a catalogue, use
 [`add_field_angles`][cristallina_scipp.series.add_field_angles].
+
+## Temperatures
+
+Every run records the dilution fridge's LakeShore thermometers as PVs, `SARES31-DIL-LS1:<channel>_KELVIN`. Each
+series reads every channel the files hold at every step of each run, as `temperature_<channel>` (K), and the heater
+setpoint as `temperature_setpoint`. As for every value read from the runs, the summary's coordinate is the mean over
+the run's steps; `series["readings"]` holds the mean, standard deviation, minimum and maximum of each, along `run` and
+`statistic`; and each run's curve keeps the value at every step. To find runs taken while the temperature was still
+moving:
+
+```python
+stats = series["readings"]["temperature_sample"]
+pp.plot({s: stats["statistic", sc.scalar(s)] for s in ("min", "mean", "max")})
+```
+
+The run overview reads only the first and last steps, to stay quick.
+
+### Experiments with different wiring
+
+One catalogue has one `[temperatures]` mapping, so an experiment with different wiring gets its own catalogue. Give
+the thermometers the same names in both (say `sample = "8"` in one and `sample = "B"` in the other), and series from
+either have the same `temperature_sample` coordinate; each records its mapping in `settings["temperatures"]`.
+
+To put two experiments' series together, keep the coordinates they share (a channel recorded in only one experiment
+is dropped) and say which experiment each run came from, since run numbers start again at 1:
+
+```python
+import scipp as sc
+
+series = {"march": cat_march.series("energy 0T", **REDUCE), "next": cat_next.series("energy 0T", **REDUCE)}
+parts = {name: s["summary"] for name, s in series.items()}
+shared = set.intersection(*(set(p.coords) for p in parts.values()))
+both = sc.concat([p.drop_coords(sorted(set(p.coords) - shared))
+                  .assign_coords(experiment=sc.array(dims=["run"], values=[name] * p.sizes["run"]))
+                  for name, p in parts.items()], "run")
+```
+
+For the readings' statistics, the readings themselves are what differ, so keep the shared ones:
+
+```python
+readings = {name: s["readings"] for name, s in series.items()}
+names = sorted(set.intersection(*(set(r) for r in readings.values())))
+both_readings = sc.concat([sc.Dataset({n: r[n] for n in names})
+                           .assign_coords(experiment=sc.array(dims=["run"], values=[name] * r.sizes["run"]))
+                           for name, r in readings.items()], "run")
+```
+
+Which thermometer is on which channel depends on the wiring, which changes between beamtimes; ask the beamline staff
+at the start and name the ones that matter:
+
+```toml
+[temperatures]
+sample = "8"            # temperature_sample, from SARES31-DIL-LS1:8_KELVIN
+mixing_chamber = "A"
+```
+
+A value with a `:` is a full PV name, for a thermometer read elsewhere. A named thermometer missing from a run gives
+NaN with a warning; the names used are recorded in the series' `settings["temperatures"]`. When the sample is heated
+by the beam (by changing the transmission), the fridge thermometers may not see it; keep `transmission` alongside.
 
 ## Share it during the experiment
 

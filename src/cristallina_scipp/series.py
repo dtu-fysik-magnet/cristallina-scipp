@@ -14,6 +14,7 @@ pp.plot(series["summary"]["integral"], coords=["photon_energy"])
 """
 
 import json
+import re
 import warnings
 from datetime import datetime, timezone
 from importlib.metadata import PackageNotFoundError, version
@@ -27,58 +28,95 @@ from .load import _open, reduce_scan
 from .peaks import fit_peaks, integrate, moments
 
 
-def run_metadata(scan) -> dict[str, sc.Variable]:
-    """Energy, field and transmission of a run, read from its first step.
+_KELVIN = re.compile(re.escape(channels.LAKESHORE) + r"(\w+)_KELVIN")
 
-    These PVs are constant during a rocking curve. A channel missing from the
-    files gives NaN, with a warning.
+
+STATISTICS = ("mean", "std", "min", "max")  # of each reading over a run's steps, in series["readings"]
+
+
+def run_readings(scan, temperatures=None, steps=None) -> dict[str, sc.Variable]:
+    """Energy, field, transmission and temperatures at each step of a run, along `step`.
+
+    A channel missing from the files gives NaN, with a warning. Every
+    LakeShore channel the files hold (`channels.LAKESHORE` +
+    `<channel>_KELVIN`) is read, because which thermometer is wired to which
+    channel changes between beamtimes. `temperatures` names the ones that
+    matter for this experiment, e.g. `{"sample": "8", "mixing_chamber": "A"}`;
+    a value with a ":" is a full PV name, for a thermometer elsewhere.
+
+    Args:
+        scan: The run's `SFScanInfo`.
+        temperatures: Names for thermometers, `{name: channel or PV}`.
+        steps: Step indices to read (negative counts from the end); all by default.
 
     Returns:
-        Scalars: `photon_energy` (undulator, keV), `mono_energy` (eV),
-            `field_x`, `field_y`, `field_z` and their magnitude `field` (T), the
-            front-end and experiment attenuator transmissions `transmission_fe`
-            and `transmission_exp` (`channels.ATTENUATORS`), and their product
-            `transmission` (compare with the run table's "Transm FE" × "Transm EXP").
+        Variables along `step`: `photon_energy` (undulator, keV), `mono_energy`
+            (eV), `field_x`, `field_y`, `field_z` and their magnitude `field` (T),
+            the front-end and experiment attenuator transmissions
+            `transmission_fe` and `transmission_exp` (`channels.ATTENUATORS`)
+            and their product `transmission` (compare with the run table's
+            "Transm FE" × "Transm EXP"), and for each thermometer
+            `temperature_<name>` (K), where `<name>` is the LakeShore channel
+            (`temperature_A`) unless `temperatures` names it, plus
+            `temperature_setpoint` (K) when recorded.
     """
+    pvs = {"photon_energy": (channels.FEL_PHOTON_ENERGY, "keV"), "mono_energy": (channels.MONO_ENERGY, "eV"),
+           **{f"field_{axis}": (name, "T") for axis, name in zip("xyz", channels.MAGNET)},
+           **{f"transmission_{k}": (name, "dimensionless") for k, name in zip(("fe", "exp"), channels.ATTENUATORS)}}
     with _open(scan, 0) as data:
-        def mean(name):
-            try:
-                return float(np.mean(data[name].data))
-            except KeyError:
-                warnings.warn(f"{name} not in the run's files; using NaN", stacklevel=3)
-                return np.nan
+        found = {m[1]: name for name in data.names if (m := _KELVIN.fullmatch(name))}
+        for label, spec in (temperatures or {}).items():
+            pv = spec if ":" in spec else f"{channels.LAKESHORE}{spec}_KELVIN"
+            found = {k: v for k, v in found.items() if v != pv} | {label: pv}
+        if channels.LAKESHORE_SETPOINT in data.names:
+            found["setpoint"] = channels.LAKESHORE_SETPOINT
+    pvs |= {f"temperature_{label}": (pv, "K") for label, pv in found.items()}
+    indices = range(len(scan)) if steps is None else sorted({i % len(scan) for i in steps})
+    values = []
+    for n, i in enumerate(indices):
+        with _open(scan, i) as data:
+            values.append([_mean(data, pv, warn=n == 0) for pv, _ in pvs.values()])
+    out = {name: sc.array(dims=["step"], values=row, unit=unit)
+           for (name, (_, unit)), row in zip(pvs.items(), np.transpose(values))}
+    out["field"] = sc.sqrt(out["field_x"] ** 2 + out["field_y"] ** 2 + out["field_z"] ** 2)
+    out["transmission"] = out["transmission_fe"] * out["transmission_exp"]
+    order = [*list(out)[:5], "field", "transmission_fe", "transmission_exp", "transmission"]
+    return {name: out[name] for name in dict.fromkeys([*order, *out])}
 
-        fel, mono = mean(channels.FEL_PHOTON_ENERGY), mean(channels.MONO_ENERGY)
-        b = [mean(name) for name in channels.MAGNET]
-        fe, exp = (mean(name) for name in channels.ATTENUATORS)
-    return {
-        "photon_energy": sc.scalar(fel, unit="keV"),
-        "mono_energy": sc.scalar(mono, unit="eV"),
-        **{f"field_{axis}": sc.scalar(v, unit="T") for axis, v in zip("xyz", b)},
-        "field": sc.scalar(float(np.sqrt(np.sum(np.square(b)))), unit="T"),
-        "transmission_fe": sc.scalar(fe),
-        "transmission_exp": sc.scalar(exp),
-        "transmission": sc.scalar(fe * exp),
-    }
+
+def _mean(data, name, warn=True):
+    try:
+        return float(np.mean(data[name].data))
+    except KeyError:
+        if warn:
+            warnings.warn(f"{name} not in the run's files; using NaN", stacklevel=4)
+        return np.nan
 
 
-def run_overview(raw, runs=None):
-    """One row per run in a raw-data folder: what was scanned, and at which energy, field and transmission.
+def run_metadata(scan, temperatures=None, steps=None) -> dict[str, sc.Variable]:
+    """The [`run_readings`][cristallina_scipp.series.run_readings] of a run, averaged over its steps."""
+    return {name: v.mean() for name, v in run_readings(scan, temperatures, steps).items()}
 
-    Reads each `run*/meta/scan.json` and the first step's PVs
-    ([`run_metadata`][cristallina_scipp.series.run_metadata]). A run without a
+
+def run_overview(raw, runs=None, temperatures=None):
+    """One row per run in a raw-data folder: what was scanned, and at which energy, field, transmission and temperature.
+
+    Reads each `run*/meta/scan.json` and the PVs of the first and last steps
+    ([`run_metadata`][cristallina_scipp.series.run_metadata], their mean),
+    which keeps it quick for hundreds of runs. A run without a
     `scan.json` yet (still being written) or with unreadable files is listed
     with its `status` instead of being skipped, so gaps are visible.
 
     Args:
         raw: Folder that holds the `runNNNN` directories.
         runs: Run numbers to include; all by default.
+        temperatures: Names for thermometers, as for `run_metadata`.
 
     Returns:
         A `pandas.DataFrame` indexed by run, with columns `status`, `scanned`
             (adjustable name), `unit`, `start`, `stop`, `steps`, and the
             `run_metadata` values in their units (`photon_energy` keV,
-            `mono_energy` eV, `field*` T, `transmission*`).
+            `mono_energy` eV, `field*` T, `transmission*`, `temperature_*` K).
     """
     import pandas as pd
     from sfdata import SFScanInfo
@@ -101,7 +139,7 @@ def run_overview(raw, runs=None):
         try:
             with warnings.catch_warnings(record=True) as caught:
                 warnings.simplefilter("always")
-                meta = run_metadata(SFScanInfo(str(path)))
+                meta = run_metadata(SFScanInfo(str(path)), temperatures, steps=(0, -1))
             row |= {k: v.value for k, v in meta.items()}
             if caught:
                 row["status"] = "missing PVs"
@@ -125,7 +163,7 @@ def _peak(curve, shape):
 
 
 def run_series(scans, detector, i0=None, roi=None, *, labels=None, n_edge=3, shape="lorentzian",
-               **reduce_kwargs) -> sc.DataGroup:
+               temperatures=None, **reduce_kwargs) -> sc.DataGroup:
     """Reduce each run to one point: integrated intensity, position and width.
 
     For every run, the detector is summed over the ROI per step
@@ -153,14 +191,20 @@ def run_series(scans, detector, i0=None, roi=None, *, labels=None, n_edge=3, sha
             given for every run become coordinates.
         n_edge: Points at each end used for the integral's background.
         shape: Peak shape for the fit, `"lorentzian"`, `"gaussian"` or `"voigt"`.
+        temperatures: Names for thermometers, as for
+            [`run_metadata`][cristallina_scipp.series.run_metadata].
 
     Returns:
         A DataGroup with `summary`, a Dataset along `run` (coordinates: `run`,
-            the [`run_metadata`][cristallina_scipp.series.run_metadata], the labels,
+            the [`run_metadata`][cristallina_scipp.series.run_metadata] (means over each run's steps), the labels,
             and the provenance of each point: the `roi` name and the pixel bounds
             `roi_bottom`, `roi_top`, `roi_left`, `roi_right` actually summed, and
-            the `scan` file); `curves`, the normalised curve of each run keyed by
-            run number; and `settings`, the arguments used plus the package
+            the `scan` file); `readings`, a Dataset along `run` and `statistic`
+            with the mean, std, min and max over each run's steps of every
+            [`run_readings`][cristallina_scipp.series.run_readings] value (e.g.
+            `series["readings"]["temperature_A"]["statistic", sc.scalar("max")]`);
+            `curves`, the normalised curve of each run keyed by run number, with
+            the readings of each step as coordinates; and `settings`, the arguments used plus the package
             version and creation time. It saves and loads as one HDF5 file:
             `series.save_hdf5(path)`, `scipp.io.load_hdf5(path)`.
     """
@@ -179,12 +223,14 @@ def run_series(scans, detector, i0=None, roi=None, *, labels=None, n_edge=3, sha
         peak = _peak(curve, shape)
         measures.append({"integral": integral["area"], **{k: peak[k] for k in ("center", "fwhm", "height", "area")},
                          "centroid": mom["centroid"], "moment_fwhm": mom["fwhm"]})
-        meta.append(run_metadata(scans[run]))
-        curves[str(run)] = curve
+        meta.append(run_readings(scans[run], temperatures))
+        curves[str(run)] = curve.assign_coords(meta[-1])
         where.append(_where(r, stack, scans[run]))
-    summary = _summary(runs, measures, meta, labels, where)
-    settings = _settings(detector=detector, i0=i0, i0_unit=i0_unit, n_edge=n_edge, shape=shape, **reduce_kwargs)
-    return sc.DataGroup({"summary": summary, "curves": sc.DataGroup(curves), "settings": settings})
+    summary, readings = _summary(runs, measures, meta, labels, where)
+    settings = _settings(detector=detector, i0=i0, i0_unit=i0_unit, n_edge=n_edge, shape=shape,
+                         temperatures=_names(temperatures), **reduce_kwargs)
+    return sc.DataGroup({"summary": summary, "readings": readings, "curves": sc.DataGroup(curves),
+                         "settings": settings})
 
 
 def _where(roi, stack, scan):
@@ -195,16 +241,39 @@ def _where(roi, stack, scan):
 
 
 def _summary(runs, measures, meta, labels, where):
-    """A Dataset along `run` from per-run measures, with metadata, shared labels and provenance as coordinates."""
-    coords = {"run": sc.array(dims=["run"], values=runs, unit=None)}
-    for name in meta[0]:
-        coords[name] = sc.concat([m[name] for m in meta], "run")
-    shared = set.intersection(*(set(labels.get(run, {})) for run in runs)) if labels else set()
+    """The summary Dataset along `run` and the readings' statistics along `run` and `statistic`.
+
+    `meta` holds each run's readings along `step`; their means are the
+    summary's coordinates. A reading missing from some runs is NaN there.
+    """
+    run = sc.array(dims=["run"], values=runs, unit=None)
+    stats = {}
+    for name in dict.fromkeys(k for m in meta for k in m):
+        unit = next(m[name].unit for m in meta if name in m)
+        rows = [_statistics(m[name].values) if name in m else [np.nan] * len(STATISTICS) for m in meta]
+        stats[name] = sc.array(dims=["run", "statistic"], values=rows, unit=unit)
+    readings = sc.Dataset(stats, coords={"run": run, "statistic": sc.array(dims=["statistic"], values=list(STATISTICS))})
+    coords = {"run": run} | {name: readings[name].data["statistic", 0].copy() for name in stats}
+    shared = set.intersection(*(set(labels.get(r, {})) for r in runs)) if labels else set()
     for name in sorted(shared):
-        coords[name] = sc.array(dims=["run"], values=[labels[run][name] for run in runs], unit=None)
+        coords[name] = sc.array(dims=["run"], values=[labels[r][name] for r in runs], unit=None)
     for name in where[0]:
         coords[name] = sc.array(dims=["run"], values=[w[name] for w in where], unit=None)
-    return sc.Dataset({name: sc.concat([m[name] for m in measures], "run") for name in measures[0]}, coords=coords)
+    summary = sc.Dataset({name: sc.concat([m[name] for m in measures], "run") for name in measures[0]}, coords=coords)
+    return summary, readings
+
+
+def _statistics(values):
+    """`STATISTICS` of one reading over a run's steps (NaN if never recorded)."""
+    if np.all(np.isnan(values)):
+        return [np.nan] * len(STATISTICS)
+    lo, hi = np.nanmin(values), np.nanmax(values)
+    return [np.clip(np.nanmean(values), lo, hi), np.nanstd(values), lo, hi]  # clip: rounding can put the mean outside
+
+
+def _names(temperatures):
+    """Thermometer names as stored in settings: "sample=8, mixing_chamber=A"."""
+    return ", ".join(f"{k}={v}" for k, v in (temperatures or {}).items())
 
 
 def _settings(**settings):
@@ -226,7 +295,7 @@ def _version():
 
 
 def split_series(scans, detector, i0=None, roi=None, *, labels=None, axis="x", to_q=None, bins=None,
-                 shape="voigt", **reduce_kwargs) -> sc.DataGroup:
+                 shape="voigt", temperatures=None, **reduce_kwargs) -> sc.DataGroup:
     """One point per run: is the reflection split, and by how much?
 
     For every run, [`fit_split`][cristallina_scipp.split.fit_split] compares
@@ -243,7 +312,7 @@ def split_series(scans, detector, i0=None, roi=None, *, labels=None, axis="x", t
       is fitted.
 
     Args:
-        scans, detector, i0, roi, labels, **reduce_kwargs: As for
+        scans, detector, i0, roi, labels, temperatures, **reduce_kwargs: As for
             [`run_series`][cristallina_scipp.series.run_series];
             `photon_energy` is required, since the fits use photon counts.
         axis: Detector axis kept with the scan axis, `"x"` or `"y"`.
@@ -257,7 +326,7 @@ def split_series(scans, detector, i0=None, roi=None, *, labels=None, axis="x", t
             [`fit_split`][cristallina_scipp.split.fit_split]), `split`, `dispersion`, the domain fraction `ratio`, and per axis
             the two-peak `separation_<axis>` and `fwhm_<axis>` and the
             one-peak `center_<axis>`, with the run metadata, labels and
-            provenance as coordinates (as `run_series`); `maps`, the data
+            provenance as coordinates, and `readings` (as `run_series`); `maps`, the data
             fitted for each run; `best_fit`, the two-peak model of each run;
             and `settings`. Separations mean something only where `split`.
     """
@@ -288,13 +357,14 @@ def split_series(scans, detector, i0=None, roi=None, *, labels=None, axis="x", t
             m |= {f"separation_{name}": two["separation"][name], f"fwhm_{name}": two["fwhm"][name],
                   f"center_{name}": one["center"][name]}
         measures.append(m)
-        meta.append(run_metadata(scans[run]))
+        meta.append(run_readings(scans[run], temperatures))
         where.append(_where(r, stack, scans[run]))
         maps[str(run)], best[str(run)] = data, two["best_fit"]
-    summary = _summary(runs, measures, meta, labels, where)
-    settings = _settings(detector=detector, i0=i0, shape=shape, space="reciprocal" if to_q else f"detector {axis}",
+    summary, readings = _summary(runs, measures, meta, labels, where)
+    settings = _settings(detector=detector, i0=i0, shape=shape, temperatures=_names(temperatures),
+                         space="reciprocal" if to_q else f"detector {axis}",
                          **reduce_kwargs)
-    return sc.DataGroup({"summary": summary, "maps": sc.DataGroup(maps), "best_fit": sc.DataGroup(best),
+    return sc.DataGroup({"summary": summary, "readings": readings, "maps": sc.DataGroup(maps), "best_fit": sc.DataGroup(best),
                          "settings": settings})
 
 

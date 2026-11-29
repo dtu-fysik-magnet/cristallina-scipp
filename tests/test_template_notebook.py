@@ -20,3 +20,4 @@ def test_template_notebook_synthetic(tmp_path, monkeypatch):
     assert "SYNTHETIC DATA" in printed
     assert "not in any group: [78, 79]" in printed and "no scan.json" in printed
     assert "corrections: absorption" in printed and "saved" in printed
+    assert "temperature_A moved by more than 0.005 K in runs []" in printed

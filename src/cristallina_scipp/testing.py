@@ -37,6 +37,9 @@ _PVS = {  # motor/beamline PVs read by the analysis, at their March values
     "SARES31-MAG-IPS1-Z:SIG_FLD": 1.5,
     "SARFE10-OATT053:UsrRec.TC1": 0.5,
     "SAROP31-OATA150:UsrRec.TC1": 0.1,
+    "SARES31-DIL-LS1:A_KELVIN": 0.050,  # dilution fridge thermometers, at their March values
+    "SARES31-DIL-LS1:7_KELVIN": 0.034,
+    "SARES31-DIL-LS1:H0_SETP_GET": 0.050,
 }
 
 
@@ -183,7 +186,7 @@ def resonance(energy_ev):
 
 
 def rocking_scan(base, run=55, seed=3, field=1.5, shift_per_tesla=0.0, energy=7511.0, scale=1.0, attenuators=None,
-                 field_direction=(0, 0, 1)):
+                 field_direction=(0, 0, 1), temperature=None):
     """Rocking curve through a Bragg peak; the spot drifts along x by 40 px/deg.
 
     `field` (T, along `field_direction` in the magnet's x, y, z) is written to the magnet PVs; `shift_per_tesla`
@@ -193,6 +196,8 @@ def rocking_scan(base, run=55, seed=3, field=1.5, shift_per_tesla=0.0, energy=75
     `attenuators=(front_end, experiment)` sets both transmissions: the 1.5M
     and I0 detectors (downstream of both) and PBPS149 (between them) see the
     beam attenuated accordingly; the gas monitor (upstream) does not.
+    `temperature=(first, last)` (K) ramps LakeShore channel 8 linearly across
+    the run's steps; without it the files hold only the March channels A and 7.
     """
     rng = np.random.default_rng(seed)
     center = BRAGG["center"] + shift_per_tesla * field
@@ -209,6 +214,9 @@ def rocking_scan(base, run=55, seed=3, field=1.5, shift_per_tesla=0.0, energy=75
     u = np.asarray(field_direction, dtype=float) / np.linalg.norm(field_direction)
     magnet = {f"SARES31-MAG-IPS1-{c}:SIG_FLD": field * v for c, v in zip("XYZ", u)}
     pvs = [_pvs(e, **{"SARES31-GPS:ROTTHETA": t, **magnet, **att}) for t in thetas]
+    if temperature is not None:
+        for p, t in zip(pvs, np.linspace(*temperature, len(pvs))):
+            p["SARES31-DIL-LS1:8_KELVIN"] = float(t)
     return write_scan(Path(base) / f"run{run:04}", thetas, steps, name="SARES31-GPS:ROTTHETA", units="deg", pvs=pvs)
 
 
