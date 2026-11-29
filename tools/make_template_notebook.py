@@ -1,4 +1,9 @@
-"""Regenerate notebooks/experiment_template.ipynb (outputs cleared: it is meant to be copied and run on real data)."""
+"""Regenerate notebooks/experiment_template.ipynb (outputs cleared: it is meant to be copied and run on real data).
+
+Usage: python tools/make_template_notebook.py [output path]
+"""
+import sys
+
 import nbformat as nbf
 
 cells = []
@@ -226,4 +231,4 @@ for key in ("groups", "catalogue_commit", "catalogue_sha256", "corrections", "i0
 """)
 
 nb = nbf.v4.new_notebook(cells=cells, metadata={"kernelspec": {"name": "python3", "display_name": "Python 3"}})
-nbf.write(nb, "notebooks/experiment_template.ipynb")
+nbf.write(nb, sys.argv[1] if len(sys.argv) > 1 else "notebooks/experiment_template.ipynb")

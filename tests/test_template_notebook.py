@@ -1,5 +1,7 @@
 """The experiment template runs end to end on the synthetic experiment."""
 
+import subprocess
+import sys
 from pathlib import Path
 
 import nbformat
@@ -8,6 +10,14 @@ import pytest
 nbclient = pytest.importorskip("nbclient")
 
 NOTEBOOK = Path(__file__).parents[1] / "notebooks" / "experiment_template.ipynb"
+GENERATOR = Path(__file__).parents[1] / "tools" / "make_template_notebook.py"
+
+
+def test_template_notebook_matches_its_generator(tmp_path):
+    """The committed notebook is what the generator writes (cell ids aside): regenerate after editing or merging."""
+    subprocess.run([sys.executable, GENERATOR, tmp_path / "nb.ipynb"], check=True)
+    cells = lambda path: [(c.cell_type, c.source) for c in nbformat.read(path, as_version=4).cells]  # noqa: E731
+    assert cells(NOTEBOOK) == cells(tmp_path / "nb.ipynb"), "run: python tools/make_template_notebook.py"
 
 
 def test_template_notebook_synthetic(tmp_path, monkeypatch):
