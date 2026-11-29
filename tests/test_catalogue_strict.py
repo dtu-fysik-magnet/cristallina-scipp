@@ -102,3 +102,27 @@ def test_check_warns_about_unknown_samples_and_runs_without_geometry(tmp_path):
     assert not errors
     assert "group 'a' names sample 'S2', which [samples] does not define" in warnings
     assert "2 listed run(s) have no [[geometry]] entry: [11, 12]" in warnings
+
+
+@pytest.mark.parametrize("label", ["field = 1.0", 'group = "mine"', "temperature_A = 0.05", "scan = 3", "transmission = 0.5"])
+def test_labels_may_not_replace_measured_coordinates(tmp_path, label):
+    with pytest.raises(ValueError, match="would replace coordinates.*nominal_"):
+        load(tmp_path, f'[groups."g"]\nruns = "1-3"\nroi = "peak"\n{label}\n')
+
+
+@pytest.mark.parametrize("temperatures, match", [
+    ('"my sample" = "8"', "plain|like sample"), ('setpoint = "A"', "heater"),
+    ('sample = "8"\nprobe = "8"', "both name '8'"), ('sample = "8"\nprobe = "SARES31-DIL-LS1:8_KELVIN"', "both name"),
+])
+def test_temperature_names(tmp_path, temperatures, match):
+    with pytest.raises(ValueError, match=match):
+        load(tmp_path, f"[temperatures]\n{temperatures}\n")
+
+
+def test_series_refuses_labels_that_replace_readings(tmp_path):
+    from cristallina_scipp import channels
+    from cristallina_scipp.series import run_series
+
+    scan = cs.Catalogue.load(testing.example_experiment(tmp_path)).scan(72)
+    with pytest.raises(ValueError, match=r"labels \['field'\] would replace.*nominal_field"):
+        run_series({72: scan}, channels.JF, channels.JF_I0, labels={72: {"field": 1.0}}, cutoff=7.0, i0_cutoff=2.5)

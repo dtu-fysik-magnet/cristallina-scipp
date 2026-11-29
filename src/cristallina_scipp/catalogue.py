@@ -52,7 +52,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from .load import ROI
-from .series import scan_state
+from . import channels
+from .series import reserved, scan_state
 
 SECTIONS = {"raw", "rois", "geometry", "groups", "samples", "temperatures"}
 GEOMETRY_KEYS = {"x0", "y0", "d0", "z0", "stt0"}  # required in each [[geometry]] entry, besides runs
@@ -212,6 +213,15 @@ class Catalogue:
             _keys(where, spec, set(), SAMPLE_KEYS)
             if "lattice" in spec:
                 _keys(f"{where} lattice", spec["lattice"], LATTICE_KEYS, set())
+        pvs = {}
+        for name, spec in doc["temperatures"].items():  # each becomes temperature_<name> on every series
+            where = f"{origin['temperatures', name]}: temperatures.{name}"
+            if not name.isidentifier() or name == "setpoint":
+                raise ValueError(f"{where}: use a name like sample or mixing_chamber (setpoint is the heater's)")
+            pv = spec if ":" in spec else f"{channels.LAKESHORE}{spec}_KELVIN"
+            if pv in pvs:
+                raise ValueError(f"{where} and temperatures.{pvs[pv]} both name {spec!r}")
+            pvs[pv] = name
         groups = doc["groups"]
         cat = cls(raw=folder / doc.get("raw", "."), rois=rois, groups=groups, samples=doc["samples"],
                   temperatures=doc["temperatures"],
@@ -221,6 +231,9 @@ class Catalogue:
             where = f"{origin['groups', name]}: group {name!r}"
             if "runs" not in group:
                 raise ValueError(f"{where} has no runs")
+            if clash := sorted(k for k in cat.labels(name) if k == "group" or reserved(k)):
+                raise ValueError(f"{where}: {clash} would replace coordinates the series makes itself; rename them, "
+                                 f"e.g. to nominal_{clash[0]}")
             if "roi" not in group:  # a misspelt roi key would otherwise become a label, and sum the whole detector
                 raise ValueError(f'{where} has no roi; name one, or write roi = "full" for the whole detector')
             try:

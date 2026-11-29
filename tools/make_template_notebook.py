@@ -53,8 +53,8 @@ ENERGY_GROUP = "energy 0T"                     # catalogue group(s) of the energ
 ENERGY_COORD = "photon_energy"                 # which energy the fluorescence scan's readback follows
 FIELD_GROUPS = ["field 0deg", "field 15deg"]   # groups combined in the field series
 FIELD_DIRECTION = (0, 0, 1)   # x axis of the field series: B along this direction (magnet x, y, z), signed
-TEMPERATURE = "temperature_A"   # thermometer: temperature_<LakeShore channel>, or a name from the catalogue's [temperatures]
-TEMPERATURE_TOLERANCE = 0.005   # K: flag runs whose temperature moved more than this
+TEMPERATURE = None   # thermometer, e.g. "temperature_sample"; None: the catalogue's first [temperatures] name, else temperature_A
+TEMPERATURE_TOLERANCE = 0.005   # K, absolute: flag runs whose temperature moved more; set it for the range you measure in
 FLUORESCENCE = dict(
     run=45,               # energy scan across the edge, same sample and geometry if possible
     cutoff=5.5, upper_cutoff=6.8,  # keV: the fluorescence window
@@ -92,6 +92,10 @@ if SYNTHETIC:
 pd.set_option("display.max_rows", 500)
 cat = cs.Catalogue.load(CATALOGUE)
 print(f"{cat.path}\nraw data: {cat.raw}\ngroups: {', '.join(cat.groups)}")
+
+if TEMPERATURE is None:  # a channel the catalogue names is stored under that name only
+    TEMPERATURE = "temperature_" + next(iter(cat.temperatures), "A")
+print("thermometer:", TEMPERATURE)
 
 missing = [g for g in (ENERGY_GROUP, *FIELD_GROUPS) if g not in cat.groups]
 if missing:
@@ -236,6 +240,9 @@ and the runs where it moved by more than the tolerance (taken while still settli
 code(r"""
 fig, ax = plt.subplots(figsize=(6, 3.8), layout="constrained")
 for name, result in ((ENERGY_GROUP, series(ENERGY_GROUP)), (" + ".join(FIELD_GROUPS), series(*FIELD_GROUPS))):
+    if TEMPERATURE not in result["readings"]:
+        raise KeyError(f"{TEMPERATURE} is not among this series' thermometers: "
+                       f"{', '.join(k for k in result['readings'] if k.startswith('temperature_'))}")
     stats = result["readings"][TEMPERATURE]
     lo, mid, hi = (stats["statistic", sc.scalar(s)].values for s in ("min", "mean", "max"))
     ax.errorbar(stats.coords["run"].values, mid, yerr=[mid - lo, hi - mid], fmt="o", capsize=3, label=name)
