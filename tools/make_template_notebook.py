@@ -20,9 +20,11 @@ One notebook per analysis, all starting from the experiment's shared run catalog
 3. **Corrections**: absorption (from a fluorescence energy scan) and, if needed, transmission, each recorded.
 4. **Field series**: peak position against field, for one or more field directions.
 5. **Temperature**: what the chosen thermometer read during each run of those series.
-6. **Save**: one HDF5 file per series, with the runs, ROIs, cutoffs and corrections that produced it.
+6. **Saved results**: what a saved series records about how it was made.
 
-Copy this notebook to your own folder and edit only the configuration cell. If a step needs different code, change it
+Copy this notebook to your own folder and edit only the configuration cell. Every section after the setup cells runs on
+its own, in any order: series are computed once and reused, and each section saves what it produces. After editing
+the catalogue, rerun the setup cell to pick up the change. If a step needs different code, change it
 in cristallina-scipp (or open an issue) rather than in the copy, so everyone gets the fix.
 
 Dry run without data: `CRISTALLINA_SYNTHETIC=1 jupyter lab experiment_template.ipynb` writes a small synthetic
@@ -73,6 +75,8 @@ import cristallina_scipp as cs
 from cristallina_scipp import channels
 from cristallina_scipp.corrections import correct_absorption, correct_transmission, fluorescence_yield
 
+import functools
+
 print("cristallina-scipp", cs.__version__)  # recorded in every saved series too
 
 if SYNTHETIC:
@@ -88,18 +92,42 @@ if SYNTHETIC:
 pd.set_option("display.max_rows", 500)
 cat = cs.Catalogue.load(CATALOGUE)
 print(f"{cat.path}\nraw data: {cat.raw}\ngroups: {', '.join(cat.groups)}")
+
+missing = [g for g in (ENERGY_GROUP, *FIELD_GROUPS) if g not in cat.groups]
+if missing:
+    raise KeyError(f"configured groups {missing} are not in the catalogue, which has: {', '.join(cat.groups)}")
+if (state := cs.scan_state(cat.scan_path(FLUORESCENCE["run"]))) != "ok":
+    raise ValueError(f"fluorescence run {FLUORESCENCE['run']}: {state}")
+
+
+@functools.cache  # each series is reduced once per catalogue load, whichever section asks first
+def series(*groups):
+    return cat.series(list(groups), **REDUCE)
+
+
+def result_path(name):
+    return RESULTS / (name.replace(" ", "_").replace("+", "and") + ".h5")
+
+
+def save(name, result):
+    RESULTS.mkdir(parents=True, exist_ok=True)
+    path = result_path(name)
+    result.save_hdf5(path)
+    print("saved", path)
+    return path
 """)
 
 md(r"""
 ## 1. Run overview
 
 One row per run folder. `group` is empty for runs no catalogue group lists: during the beamtime, that is the list of
-runs still to describe. `status` flags runs still being written (`no scan.json`), runs a group lists that are not in
+runs still to describe. With hundreds of runs, pass a range to look at the latest only, e.g.
+`cat.overview(runs=range(300, 400))`. `status` flags runs still being written (`no scan.json`), runs a group lists that are not in
 the raw folder, and runs whose files lack expected PVs.
 """)
 
 code(r"""
-overview = cat.overview()
+overview = cat.overview()  # or cat.overview(runs=range(first, last + 1))
 columns = ["status", "scanned", "unit", "start", "stop", "steps", "photon_energy", "field", "transmission", TEMPERATURE,
            "group"]
 overview[[c for c in columns if c in overview]]
@@ -120,7 +148,7 @@ before trusting the numbers.
 """)
 
 code(r"""
-energy = cat.series(ENERGY_GROUP, **REDUCE)
+energy = series(ENERGY_GROUP)
 summary = energy["summary"]
 
 fig, axs = plt.subplots(1, 2, figsize=(11, 3.8), layout="constrained")
@@ -149,19 +177,22 @@ normalisation does not, and `correct_transmission` divides by the attenuators af
 """)
 
 code(r"""
+energy = series(ENERGY_GROUP)
 fluo_settings = {k: v for k, v in FLUORESCENCE.items() if k != "run"}
 fluorescence = fluorescence_yield(cat.scan(FLUORESCENCE["run"]), **fluo_settings)
 corrected = correct_absorption(energy, fluorescence, coord=ENERGY_COORD)
 if energy["settings"]["i0"] != channels.JF_I0:
     corrected = correct_transmission(corrected)
 print("corrections:", corrected["settings"]["corrections"])
+save(ENERGY_GROUP + " corrected", corrected)
 
 fig, axs = plt.subplots(1, 2, figsize=(11, 3.8), layout="constrained")
 x = fluorescence.coords["readback"]
 axs[0].errorbar(x.values, fluorescence.values, yerr=np.sqrt(fluorescence.variances), fmt=".", color="C2")
 axs[0].set(xlabel=f"readback [{x.unit}]", ylabel="fluorescence per I0", title=f"fluorescence yield, run {FLUORESCENCE['run']}")
-for series, label, marker in ((energy, "measured", "o"), (corrected, "corrected", "s")):
-    s = series["summary"]["integral"]
+for result, label, marker in ((energy, "measured", "o"), (corrected, "corrected", "s")):
+    s = result["summary"]["integral"]
+    e = result["summary"].coords[ENERGY_COORD]
     axs[1].errorbar(e.values, s.values, yerr=np.sqrt(s.variances), fmt=marker + "-", label=label)
 axs[1].set(xlabel=f"{ENERGY_COORD} [{e.unit}]", ylabel="integrated intensity", title=ENERGY_GROUP)
 axs[1].legend();
@@ -175,8 +206,9 @@ two of the groups is an error.
 """)
 
 code(r"""
-field = cat.series(FIELD_GROUPS, **REDUCE)
+field = series(*FIELD_GROUPS)
 fs = field["summary"]
+save(" + ".join(FIELD_GROUPS), field)
 
 fig, ax = plt.subplots(figsize=(6, 3.8), layout="constrained")
 for group in FIELD_GROUPS:
@@ -197,8 +229,8 @@ and the runs where it moved by more than the tolerance (taken while still settli
 
 code(r"""
 fig, ax = plt.subplots(figsize=(6, 3.8), layout="constrained")
-for name, series in ((ENERGY_GROUP, energy), (" + ".join(FIELD_GROUPS), field)):
-    stats = series["readings"][TEMPERATURE]
+for name, result in ((ENERGY_GROUP, series(ENERGY_GROUP)), (" + ".join(FIELD_GROUPS), series(*FIELD_GROUPS))):
+    stats = result["readings"][TEMPERATURE]
     lo, mid, hi = (stats["statistic", sc.scalar(s)].values for s in ("min", "mean", "max"))
     ax.errorbar(stats.coords["run"].values, mid, yerr=[mid - lo, hi - mid], fmt="o", capsize=3, label=name)
     moved = stats.coords["run"].values[hi - lo > TEMPERATURE_TOLERANCE]
@@ -208,23 +240,16 @@ ax.legend();
 """)
 
 md(r"""
-## 6. Save
+## 6. Saved results
 
-One HDF5 file per series holds the summary, every run's curve, and the settings: cutoffs, I0, corrections, the package
-version, and the catalogue with a SHA-256 of its contents. Share these files rather than CSVs; anyone can reload one
+Sections 3 and 4 each save one HDF5 file per series to `RESULTS`. A file holds the summary, every run's curve, and
+the settings: cutoffs, I0, corrections, the package version, and the catalogue with a SHA-256 of its contents. Share these files rather than CSVs; anyone can reload one
 with `scipp.io.load_hdf5` and see how each number was obtained.
 """)
 
 code(r"""
-RESULTS.mkdir(parents=True, exist_ok=True)
-saved = {}
-for name, series in ((ENERGY_GROUP + " corrected", corrected), (" + ".join(FIELD_GROUPS), field)):
-    path = RESULTS / (name.replace(" ", "_").replace("+", "and") + ".h5")
-    series.save_hdf5(path)
-    saved[name] = path
-    print("saved", path)
-
-back = sc.io.load_hdf5(saved[ENERGY_GROUP + " corrected"])
+print("\n".join(map(str, sorted(RESULTS.glob("*.h5")))))
+back = sc.io.load_hdf5(result_path(ENERGY_GROUP + " corrected"))  # written by section 3
 for key in ("groups", "catalogue_commit", "catalogue_sha256", "corrections", "i0", "cutoff", "cristallina_scipp", "created"):
     value = back["settings"][key]
     print(f"{key}: {value.value} {value.unit}" if isinstance(value, sc.Variable) else f"{key}: {value}")
