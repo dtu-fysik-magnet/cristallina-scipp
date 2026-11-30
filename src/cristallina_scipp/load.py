@@ -6,6 +6,7 @@ results as labelled scipp objects.
 """
 
 from contextlib import contextmanager
+from pathlib import Path
 from dataclasses import dataclass, field, replace
 
 import warnings
@@ -13,6 +14,7 @@ import warnings
 import jungfrau_utils
 import numpy as np
 import scipp as sc
+from sfdata import SFDataFiles
 
 from . import channels
 
@@ -112,11 +114,24 @@ def step(data, names, units=None) -> sc.DataGroup:
 
 
 @contextmanager
-def _open(scan, i):
-    """`with scan[i]`, minus jungfrau_utils' two-line notice for every converted file it opens."""
+def _open(scan, i, names=(), detectors=True):
+    """`with scan[i]`, minus jungfrau_utils' two-line notice for every converted file it opens.
+
+    With `names` that are all Jungfrau detectors (each in its own `acqNNNN.<detector>.h5`), only
+    their files are opened: opening a step's other files, which hold hundreds of channels, can take
+    longer over the network than reading the frames. `detectors=False` opens all but the Jungfrau
+    files (".JF" in the name, as sfdata tells them apart), for reading PVs.
+    """
     verbose, jungfrau_utils.verbose = jungfrau_utils.verbose, False
     try:
-        data = scan[i]
+        fns = getattr(scan, "files", None)
+        own = {Path(f).stem.rsplit(".", 1)[-1]: f for f in fns[i]} if fns and names else {}
+        if names and set(names) <= set(own):
+            data = SFDataFiles(*(own[n] for n in names))
+        elif not detectors and fns:
+            data = SFDataFiles(*(f for f in fns[i] if ".JF" not in f))
+        else:
+            data = scan[i]
     finally:
         jungfrau_utils.verbose = verbose
     with data:
@@ -203,7 +218,7 @@ def reduce_scan(
         batch_size: Pulses per read.
         max_pulses: Use only the first this many pulses of each step, the same
             ones in the detector and `i0`. The files hold one frame per chunk,
-            so an ROI does not make reading faster, but this does: e.g. 20 of
+            so an ROI does not make reading faster, but this does: e.g. 5 of
             100 pulses for a quick look while setting up. `n_pulses` records
             how many were used.
 
@@ -229,7 +244,7 @@ def reduce_scan(
     images, i0_sums, n_pulses = [], [], []
     i0_image = False
     for i in range(len(scan)):
-        with _open(scan, i) as data:
+        with _open(scan, i, names) as data:
             sub = data[names]
             sub.drop_missing(show_stats=False)
             n_pulses.append(min(sub[detector].nvalid, max_pulses or sub[detector].nvalid))
@@ -382,7 +397,7 @@ def pixel_energies(scan, step, detector=channels.JF, threshold=2.5, bins=None, b
     edges = bins.to(unit="keV", dtype="float64").values
     counts = np.zeros(edges.size - 1)
     for i in [step] if isinstance(step, (int, np.integer)) else step:
-        with _open(scan, i) as data:
+        with _open(scan, i, (detector,)) as data:
             ch = data[detector]
             if ch.nvalid == 0:
                 continue

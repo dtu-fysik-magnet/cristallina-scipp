@@ -14,7 +14,14 @@ in an existing notebook or catalogue.
 - `reduce_scan(..., max_pulses=N)` uses only the first N pulses of each step, the same ones in the detector and I0,
   and so reads N frames per step instead of all of them. Series, `fluorescence_yield` and `cat.series` pass it on. An
   ROI does not speed up reading: the Jungfrau files store one compressed frame per chunk, so every pulse read fetches
-  the whole 1.5M frame. For a quick look while setting up, 10-20 of 100 pulses are usually enough.
+  the whole 1.5M frame. For a quick look while setting up, 5 of 100 pulses are often enough.
+
+### Changed
+
+- `reduce_scan` and `pixel_energies` open only the Jungfrau detectors' own files in each step when every channel
+  read is a Jungfrau detector, instead of all of the step's files. On a network filesystem, opening and closing the
+  other files, which hold hundreds of channels, took as long as reading the frames. Nothing to change in notebooks.
+- `run_readings`, and so every series, opens all of a step's files but the Jungfrau ones to read its PVs.
 
 ## [0.2.0] - 2026-11-29
 
