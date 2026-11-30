@@ -131,13 +131,16 @@ def _ndim(ch):
     return 1 + len(juf.get_shape_out()) if juf is not None else ch.ndim
 
 
-def _batched_sum(ch, lower, upper, rows, cols, batch_size):
-    """Sum over pulses, with per-pulse cutoffs, read in batches. Scalars for 1-D channels."""
+def _batched_sum(ch, lower, upper, rows, cols, batch_size, max_pulses=None):
+    """Sum over the (first `max_pulses`) pulses, with per-pulse cutoffs, read in batches. Scalars for 1-D channels."""
     if _ndim(ch) == 1:
-        return np.sum(ch.data, dtype=np.float64)
+        return np.sum(ch.data[:max_pulses], dtype=np.float64)
     total = 0.0
-    for _, batch in ch.in_batches(batch_size):
-        im = batch[:, rows, cols]
+    left = ch.nvalid if max_pulses is None else min(max_pulses, ch.nvalid)
+    batch_size = min(batch_size, left)
+    for _, batch in ch.in_batches(batch_size, n=-(-left // batch_size)):
+        im = batch[:left, rows, cols]  # whole frames are read: each chunk is one frame
+        left -= len(im)
         if lower is not None:
             im = np.where(im < lower, 0, im)
         if upper is not None:
@@ -166,6 +169,7 @@ def reduce_scan(
     readback_unit=None,
     i0_unit=None,
     batch_size=100,
+    max_pulses=None,
 ) -> sc.DataArray:
     """Pulse-summed detector image per scan step, dims `(step, y, x)`.
 
@@ -197,6 +201,11 @@ def reduce_scan(
         i0_unit: Unit of `i0`. Defaults to keV for an image `i0` and
             dimensionless for a scalar channel.
         batch_size: Pulses per read.
+        max_pulses: Use only the first this many pulses of each step, the same
+            ones in the detector and `i0`. The files hold one frame per chunk,
+            so an ROI does not make reading faster, but this does: e.g. 20 of
+            100 pulses for a quick look while setting up. `n_pulses` records
+            how many were used.
 
     A step with no pulse in both the detector and `i0` (the beam dropped) is
     kept, with NaN image and I0 and `n_pulses` 0, and a warning; series
@@ -223,7 +232,7 @@ def reduce_scan(
         with _open(scan, i) as data:
             sub = data[names]
             sub.drop_missing(show_stats=False)
-            n_pulses.append(sub[detector].nvalid)
+            n_pulses.append(min(sub[detector].nvalid, max_pulses or sub[detector].nvalid))
             if i0 is not None:
                 i0_image = i0_image or _ndim(sub[i0]) > 1
             if n_pulses[-1] == 0:  # the beam dropped, or the detectors share no pulses
@@ -232,9 +241,10 @@ def reduce_scan(
                 images.append(None)
                 i0_sums.append(np.nan)
                 continue
-            images.append(_batched_sum(sub[detector], cutoff, upper_cutoff, rows, cols, batch_size))
+            images.append(_batched_sum(sub[detector], cutoff, upper_cutoff, rows, cols, batch_size, max_pulses))
             if i0 is not None:
-                i0_sums.append(np.sum(_batched_sum(sub[i0], i0_cutoff, None, slice(None), slice(None), batch_size)))
+                i0_sums.append(np.sum(_batched_sum(sub[i0], i0_cutoff, None, slice(None), slice(None), batch_size,
+                                                   max_pulses)))
 
     shapes = {np.shape(im) for im in images if im is not None}
     if not shapes:
