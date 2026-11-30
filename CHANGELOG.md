@@ -21,7 +21,8 @@ in an existing notebook or catalogue.
 - `reduce_scan` and `pixel_energies` open only the Jungfrau detectors' own files in each step when every channel
   read is a Jungfrau detector, instead of all of the step's files. On a network filesystem, opening and closing the
   other files, which hold hundreds of channels, took as long as reading the frames. Nothing to change in notebooks.
-- `run_readings`, and so every series, opens all of a step's files but the Jungfrau ones to read its PVs.
+- `run_readings`, and so every series, reads a step's PVs with h5py from its non-Jungfrau files, instead of opening
+  them with sfdata, which set up all of their hundreds of channels: about half of a series' time on the real data.
 
 ## [0.2.0] - 2026-11-29
 
