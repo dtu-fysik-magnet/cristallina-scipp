@@ -6,7 +6,7 @@ import scipp as sc
 from sfdata import SFScanInfo
 
 import cristallina_scipp as cs
-from cristallina_scipp import testing
+from cristallina_scipp import channels, testing
 from cristallina_scipp.angles import detector_angles
 from cristallina_scipp.peaks import fit_peaks, moments
 from cristallina_scipp.rsm import histogram
@@ -108,3 +108,18 @@ def test_reduce_scan_max_pulses(tmp_path):
     assert sc.identical(full, cs.reduce_scan(scan, cs.channels.JF, cs.channels.JF_I0, max_pulses=1000, **kw))
     gas = cs.reduce_scan(scan, cs.channels.JF, cs.channels.GASMONITOR, max_pulses=5, batch_size=2, **kw)
     assert (gas.coords["i0"].values < 0.4 * cs.reduce_scan(scan, cs.channels.JF, cs.channels.GASMONITOR, **kw).coords["i0"].values).all()
+
+
+def test_reduce_scan_opens_only_the_detector_files(tmp_path, monkeypatch):
+    import sfdata.sfdatafiles
+
+    path = testing.rocking_scan(tmp_path)
+    full = cs.reduce_scan(SFScanInfo(str(path)), channels.JF, i0=channels.JF_I0, i0_cutoff=2.5)
+    opened, real = [], sfdata.sfdatafiles.SFDataFile
+    monkeypatch.setattr(sfdata.sfdatafiles, "SFDataFile", lambda fn: opened.append(fn) or real(fn))
+    alone = cs.reduce_scan(SFScanInfo(str(path)), channels.JF, i0=channels.JF_I0, i0_cutoff=2.5)
+    assert sc.identical(full, alone)
+    assert opened and not [f for f in opened if "SIMDATA" in f]
+    opened.clear()
+    cs.reduce_scan(SFScanInfo(str(path)), channels.JF, i0=channels.GASMONITOR)  # not a detector: every file
+    assert [f for f in opened if "SIMDATA" in f]
