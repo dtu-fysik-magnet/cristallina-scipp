@@ -20,11 +20,12 @@ from datetime import datetime, timezone
 from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 
+import h5py
 import numpy as np
 import scipp as sc
 
 from . import channels
-from .load import NoBeam, _open, reduce_scan
+from .load import NoBeam, reduce_scan
 from .peaks import fit_peaks, integrate, moments
 
 
@@ -72,19 +73,19 @@ def run_readings(scan, temperatures=None, steps=None) -> dict[str, sc.Variable]:
     pvs = {"photon_energy": (channels.FEL_PHOTON_ENERGY, "keV"), "mono_energy": (channels.MONO_ENERGY, "eV"),
            **{f"field_{axis}": (name, "T") for axis, name in zip("xyz", channels.MAGNET)},
            **{f"transmission_{k}": (name, "dimensionless") for k, name in zip(("fe", "exp"), channels.ATTENUATORS)}}
-    with _open(scan, 0, detectors=False) as data:
-        found = {m[1]: name for name in data.names if (m := _KELVIN.fullmatch(name))}
-        for label, spec in (temperatures or {}).items():
-            pv = spec if ":" in spec else f"{channels.LAKESHORE}{spec}_KELVIN"
-            found = {k: v for k, v in found.items() if v != pv} | {label: pv}
-        if channels.LAKESHORE_SETPOINT in data.names:
-            found["setpoint"] = channels.LAKESHORE_SETPOINT
+    names = _pv_names(scan.files[0])
+    found = {m[1]: name for name in names if (m := _KELVIN.fullmatch(name))}
+    for label, spec in (temperatures or {}).items():
+        pv = spec if ":" in spec else f"{channels.LAKESHORE}{spec}_KELVIN"
+        found = {k: v for k, v in found.items() if v != pv} | {label: pv}
+    if channels.LAKESHORE_SETPOINT in names:
+        found["setpoint"] = channels.LAKESHORE_SETPOINT
     pvs |= {f"temperature_{label}": (pv, "K") for label, pv in found.items()}
     indices = range(len(scan)) if steps is None else sorted({i % len(scan) for i in steps})
     values = []
     for n, i in enumerate(indices):
-        with _open(scan, i, detectors=False) as data:
-            values.append([_mean(data, pv, warn=n == 0) for pv, _ in pvs.values()])
+        means = _pv_means(scan.files[i], [pv for pv, _ in pvs.values()])
+        values.append([_mean(means, pv, warn=n == 0) for pv, _ in pvs.values()])
     out = {name: sc.array(dims=["step"], values=row, unit=unit)
            for (name, (_, unit)), row in zip(pvs.items(), np.transpose(values))}
     b = [out.pop(f"field_{axis}") for axis in "xyz"]
@@ -94,9 +95,34 @@ def run_readings(scan, temperatures=None, steps=None) -> dict[str, sc.Variable]:
     return {name: out[name] for name in dict.fromkeys([*order, *out])}
 
 
-def _mean(data, name, warn=True):
+def _pv_files(files):
+    """A step's files but the Jungfrau ones (".JF" in the name, as sfdata tells them apart) and those sfdata ignores."""
+    return [f for f in files if ".JF" not in f and "PVCHANNELS" not in f]
+
+
+def _pv_names(files):
+    """Every channel in a step's non-detector files."""
+    names = set()
+    for fn in _pv_files(files):
+        with h5py.File(fn, "r") as h5:
+            names.update(h5.get("data", h5))
+    return names
+
+
+def _pv_means(files, names):
+    """`{name: mean}` of the channels found in a step's non-detector files, read with h5py directly: sfdata would set
+    up every one of their hundreds of channels, which over the network takes far longer than reading a few."""
+    out = {}
+    for fn in _pv_files(files):
+        with h5py.File(fn, "r") as h5:
+            root = h5.get("data", h5)
+            out |= {n: float(np.mean(root[n]["data"][()])) for n in names if n in root}
+    return out
+
+
+def _mean(means, name, warn=True):
     try:
-        return float(np.mean(data[name].data))
+        return means[name]
     except KeyError:
         if warn:
             warnings.warn(f"{name} not in the run's files; using NaN", stacklevel=4)

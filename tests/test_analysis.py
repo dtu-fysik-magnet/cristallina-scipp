@@ -125,12 +125,19 @@ def test_reduce_scan_opens_only_the_detector_files(tmp_path, monkeypatch):
     assert [f for f in opened if "SIMDATA" in f]
 
 
-def test_run_readings_opens_no_detector_files(tmp_path, monkeypatch):
+def test_run_readings_reads_pvs_without_sfdata_or_detector_files(tmp_path, monkeypatch):
+    import h5py
     import sfdata.sfdatafiles
 
-    scan = SFScanInfo(str(testing.rocking_scan(tmp_path)))
-    opened, real = [], sfdata.sfdatafiles.SFDataFile
-    monkeypatch.setattr(sfdata.sfdatafiles, "SFDataFile", lambda fn: opened.append(fn) or real(fn))
+    from cristallina_scipp import series
+
+    scan = SFScanInfo(str(testing.rocking_scan(tmp_path, field=0.5)))
+    with scan[3] as step:
+        expected = {n: np.mean(step[n].data) for n in (channels.FEL_PHOTON_ENERGY, channels.MAGNET[2])}
+    opened, real = [], h5py.File
+    monkeypatch.setattr(series.h5py, "File", lambda fn, *a, **k: opened.append(fn) or real(fn, *a, **k))
+    monkeypatch.setattr(sfdata.sfdatafiles, "SFDataFile", None)  # sfdata would build every channel
     readings = cs.run_readings(scan)
     assert opened and not [f for f in opened if ".JF" in f]
-    assert readings["photon_energy"].sizes == {"step": len(scan)}
+    assert readings["photon_energy"][3].value == expected[channels.FEL_PHOTON_ENERGY]
+    assert readings["field"][3].value[2] == expected[channels.MAGNET[2]]
