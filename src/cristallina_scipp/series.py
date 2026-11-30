@@ -72,7 +72,7 @@ def run_readings(scan, temperatures=None, steps=None) -> dict[str, sc.Variable]:
     pvs = {"photon_energy": (channels.FEL_PHOTON_ENERGY, "keV"), "mono_energy": (channels.MONO_ENERGY, "eV"),
            **{f"field_{axis}": (name, "T") for axis, name in zip("xyz", channels.MAGNET)},
            **{f"transmission_{k}": (name, "dimensionless") for k, name in zip(("fe", "exp"), channels.ATTENUATORS)}}
-    with _open(scan, 0) as data:
+    with _open(scan, 0, detectors=False) as data:
         found = {m[1]: name for name in data.names if (m := _KELVIN.fullmatch(name))}
         for label, spec in (temperatures or {}).items():
             pv = spec if ":" in spec else f"{channels.LAKESHORE}{spec}_KELVIN"
@@ -83,7 +83,7 @@ def run_readings(scan, temperatures=None, steps=None) -> dict[str, sc.Variable]:
     indices = range(len(scan)) if steps is None else sorted({i % len(scan) for i in steps})
     values = []
     for n, i in enumerate(indices):
-        with _open(scan, i) as data:
+        with _open(scan, i, detectors=False) as data:
             values.append([_mean(data, pv, warn=n == 0) for pv, _ in pvs.values()])
     out = {name: sc.array(dims=["step"], values=row, unit=unit)
            for (name, (_, unit)), row in zip(pvs.items(), np.transpose(values))}

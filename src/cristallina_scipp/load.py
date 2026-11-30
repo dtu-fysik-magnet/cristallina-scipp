@@ -114,18 +114,24 @@ def step(data, names, units=None) -> sc.DataGroup:
 
 
 @contextmanager
-def _open(scan, i, names=()):
+def _open(scan, i, names=(), detectors=True):
     """`with scan[i]`, minus jungfrau_utils' two-line notice for every converted file it opens.
 
     With `names` that are all Jungfrau detectors (each in its own `acqNNNN.<detector>.h5`), only
     their files are opened: opening a step's other files, which hold hundreds of channels, can take
-    longer over the network than reading the frames.
+    longer over the network than reading the frames. `detectors=False` opens all but the Jungfrau
+    files (".JF" in the name, as sfdata tells them apart), for reading PVs.
     """
     verbose, jungfrau_utils.verbose = jungfrau_utils.verbose, False
     try:
         fns = getattr(scan, "files", None)
         own = {Path(f).stem.rsplit(".", 1)[-1]: f for f in fns[i]} if fns and names else {}
-        data = SFDataFiles(*(own[n] for n in names)) if names and set(names) <= set(own) else scan[i]
+        if names and set(names) <= set(own):
+            data = SFDataFiles(*(own[n] for n in names))
+        elif not detectors and fns:
+            data = SFDataFiles(*(f for f in fns[i] if ".JF" not in f))
+        else:
+            data = scan[i]
     finally:
         jungfrau_utils.verbose = verbose
     with data:

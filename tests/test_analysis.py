@@ -123,3 +123,14 @@ def test_reduce_scan_opens_only_the_detector_files(tmp_path, monkeypatch):
     opened.clear()
     cs.reduce_scan(SFScanInfo(str(path)), channels.JF, i0=channels.GASMONITOR)  # not a detector: every file
     assert [f for f in opened if "SIMDATA" in f]
+
+
+def test_run_readings_opens_no_detector_files(tmp_path, monkeypatch):
+    import sfdata.sfdatafiles
+
+    scan = SFScanInfo(str(testing.rocking_scan(tmp_path)))
+    opened, real = [], sfdata.sfdatafiles.SFDataFile
+    monkeypatch.setattr(sfdata.sfdatafiles, "SFDataFile", lambda fn: opened.append(fn) or real(fn))
+    readings = cs.run_readings(scan)
+    assert opened and not [f for f in opened if ".JF" in f]
+    assert readings["photon_energy"].sizes == {"step": len(scan)}

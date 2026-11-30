@@ -21,6 +21,7 @@ in an existing notebook or catalogue.
 - `reduce_scan` and `pixel_energies` open only the Jungfrau detectors' own files in each step when every channel
   read is a Jungfrau detector, instead of all of the step's files. On a network filesystem, opening and closing the
   other files, which hold hundreds of channels, took as long as reading the frames. Nothing to change in notebooks.
+- `run_readings`, and so every series, opens all of a step's files but the Jungfrau ones to read its PVs.
 
 ## [0.2.0] - 2026-11-29
 
