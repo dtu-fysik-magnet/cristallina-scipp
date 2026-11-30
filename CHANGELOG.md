@@ -9,6 +9,13 @@ in an existing notebook or catalogue.
 
 ## [Unreleased]
 
+### Added
+
+- `reduce_scan(..., max_pulses=N)` uses only the first N pulses of each step, the same ones in the detector and I0,
+  and so reads N frames per step instead of all of them. Series, `fluorescence_yield` and `cat.series` pass it on. An
+  ROI does not speed up reading: the Jungfrau files store one compressed frame per chunk, so every pulse read fetches
+  the whole 1.5M frame. For a quick look while setting up, 10-20 of 100 pulses are usually enough.
+
 ## [0.2.0] - 2026-11-29
 
 Changes from the v0.1.0 review and the preparation for the next beamtime: temperatures and every other reading at

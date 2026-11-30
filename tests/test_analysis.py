@@ -94,3 +94,17 @@ def test_roi_matches_cristallina_semantics():
     assert (roi.rows, roi.cols, roi.width, roi.height) == (slice(100, 200), slice(10, 20), 10, 100)
     assert roi.expand(5, 1) == cs.ROI(5, 25, 99, 201, name="b")  # name ignored, as in cristallina
     assert roi.shift(1, -1).name == "a" and roi.shift(1, -1).cols == slice(11, 21)
+
+
+def test_reduce_scan_max_pulses(tmp_path):
+    """The first max_pulses pulses of each step, the same ones in detector and I0, whatever the batch size."""
+    scan = SFScanInfo(str(testing.fluorescence_energy_scan(tmp_path)))
+    kw = dict(cutoff=5.5, upper_cutoff=6.8, i0_cutoff=2.5)
+    full = cs.reduce_scan(scan, cs.channels.JF, cs.channels.JF_I0, **kw)
+    five = cs.reduce_scan(scan, cs.channels.JF, cs.channels.JF_I0, max_pulses=5, **kw)
+    assert (five.coords["n_pulses"].values == 5).all()
+    assert sc.identical(five, cs.reduce_scan(scan, cs.channels.JF, cs.channels.JF_I0, max_pulses=5, batch_size=2, **kw))
+    assert (five.coords["i0"].values < 0.4 * full.coords["i0"].values).all()
+    assert sc.identical(full, cs.reduce_scan(scan, cs.channels.JF, cs.channels.JF_I0, max_pulses=1000, **kw))
+    gas = cs.reduce_scan(scan, cs.channels.JF, cs.channels.GASMONITOR, max_pulses=5, batch_size=2, **kw)
+    assert (gas.coords["i0"].values < 0.4 * cs.reduce_scan(scan, cs.channels.JF, cs.channels.GASMONITOR, **kw).coords["i0"].values).all()
