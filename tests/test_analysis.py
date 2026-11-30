@@ -141,3 +141,29 @@ def test_run_readings_reads_pvs_without_sfdata_or_detector_files(tmp_path, monke
     assert opened and not [f for f in opened if ".JF" in f]
     assert readings["photon_energy"][3].value == expected[channels.FEL_PHOTON_ENERGY]
     assert readings["field"][3].value[2] == expected[channels.MAGNET[2]]
+
+
+def test_reduce_scan_reads_the_roi_directly_as_jungfrau_utils_would(tmp_path, monkeypatch):
+    import h5py
+
+    from cristallina_scipp import load
+
+    path = testing.fluorescence_energy_scan(tmp_path)
+    for f in (path.parents[1] / "data").glob("*.JF*.h5"):
+        with h5py.File(f, "r+") as h5:
+            (name,) = h5["data"]
+            h5[f"data/{name}/conversion_factor"][...] = 0.25
+            if name == channels.JF_I0:  # pulse 3 missing from I0: the detector skips it too
+                h5[f"data/{name}/pulse_id"][3] += 10**6
+    scan = SFScanInfo(str(path))
+    with scan[0] as step:
+        assert load._converted(step[channels.JF]) is not None
+    kw = dict(roi=cs.ROI(left=5, right=40, bottom=10, top=50), cutoff=1.5, upper_cutoff=1.8, i0_cutoff=0.6)
+    reduce = [lambda: cs.reduce_scan(scan, channels.JF, channels.JF_I0, **kw),
+              lambda: cs.reduce_scan(scan, channels.JF, channels.JF_I0, max_pulses=7, batch_size=3, **kw)]
+    direct = [r() for r in reduce]
+    monkeypatch.setattr(load, "_converted", lambda ch: None)  # through jungfrau_utils and sfdata's batches
+    for d, r in zip(direct, reduce):
+        assert sc.identical(d, r())
+    assert direct[0].sum().value > 0
+    assert (direct[0].coords["n_pulses"].values <= 19).all()
