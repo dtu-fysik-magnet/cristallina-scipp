@@ -18,6 +18,9 @@ in an existing notebook or catalogue.
 
 ### Changed
 
+- `reduce_scan` reads a converted Jungfrau file's ROI straight from its `data/<detector>/data` dataset and converts
+  only that, where jungfrau_utils converted whole frames and sfdata copied them again: about a quarter of a series'
+  time on the 1.5M. Results are identical; raw (unconverted) files still go through jungfrau_utils.
 - `reduce_scan` and `pixel_energies` open only the Jungfrau detectors' own files in each step when every channel
   read is a Jungfrau detector, instead of all of the step's files. On a network filesystem, opening and closing the
   other files, which hold hundreds of channels, took as long as reading the frames. Nothing to change in notebooks.

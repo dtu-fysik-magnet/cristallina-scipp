@@ -11,6 +11,7 @@ from dataclasses import dataclass, field, replace
 
 import warnings
 
+import h5py
 import jungfrau_utils
 import numpy as np
 import scipp as sc
@@ -143,16 +144,45 @@ def _ndim(ch):
     return 1 + len(juf.get_shape_out()) if juf is not None else ch.ndim
 
 
+def _converted(ch):
+    """`(data, conversion_factor)` of a converted Jungfrau channel, read from the file's layout through `juf.file`
+    as sfdata itself does (`data/<detector>/...`); None for anything else, such as raw files, which need
+    jungfrau_utils' gain and pedestal corrections."""
+    juf = getattr(ch, "juf", None)
+    group = juf.file.get(f"data/{ch.name}") if juf is not None else None
+    if group is None:
+        return None
+    meta = group["meta"] if isinstance(group.get("meta"), h5py.Group) else group
+    return (group["data"], meta["conversion_factor"][()]) if "conversion_factor" in meta else None
+
+
+def _frames(ch, left, rows, cols, batch_size):
+    """The ROI of the first `left` valid pulses, in keV, in batches.
+
+    For a converted file only the ROI is copied and converted, where jungfrau_utils converts whole frames and sfdata
+    copies them again: a quarter of a series' time on the 1.5M. Each chunk is one frame, so a whole frame is still
+    read and decompressed either way.
+    """
+    if (direct := _converted(ch)) is None:
+        for _, batch in ch.in_batches(batch_size, n=-(-left // batch_size)):
+            yield batch[:left, rows, cols]
+            left -= len(batch)
+        return
+    dset, factor = direct
+    indices = np.arange(dset.shape[0])[ch.valid][:left]
+    for start in range(0, len(indices), batch_size):
+        idx = indices[start:start + batch_size]
+        block = dset[idx[0]:idx[-1] + 1, rows, cols][idx - idx[0]]
+        yield block if np.isnan(factor).any() else np.multiply(block, factor, dtype=np.float32)
+
+
 def _batched_sum(ch, lower, upper, rows, cols, batch_size, max_pulses=None):
     """Sum over the (first `max_pulses`) pulses, with per-pulse cutoffs, read in batches. Scalars for 1-D channels."""
     if _ndim(ch) == 1:
         return np.sum(ch.data[:max_pulses], dtype=np.float64)
     total = 0.0
     left = ch.nvalid if max_pulses is None else min(max_pulses, ch.nvalid)
-    batch_size = min(batch_size, left)
-    for _, batch in ch.in_batches(batch_size, n=-(-left // batch_size)):
-        im = batch[:left, rows, cols]  # whole frames are read: each chunk is one frame
-        left -= len(im)
+    for im in _frames(ch, left, rows, cols, min(batch_size, left)):
         if lower is not None:
             im = np.where(im < lower, 0, im)
         if upper is not None:
