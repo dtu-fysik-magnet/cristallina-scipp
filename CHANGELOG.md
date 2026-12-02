@@ -29,7 +29,8 @@ in an existing notebook or catalogue.
   I0 per pulse at each of a few I0 cutoffs, both over the same pulses, and the means of the PVs series read.
   `ReducedCache` reads such a folder whole per run; `reduce_scan` and `run_readings` take it as `cache`, alone or in
   a list before the butler's (a folder with a `cristallina` subfolder is taken as the butler's). A catalogue's
-  `cache` can list several folders.
+  `cache` can list several folders. `--catalogue FILE --group NAME` reduces a group's runs into the catalogue's
+  own cache folder, and `--slurm` prints that as a SLURM job array instead.
 
 ### Changed
 

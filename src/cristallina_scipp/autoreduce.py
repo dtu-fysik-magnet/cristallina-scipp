@@ -22,12 +22,19 @@ settings are skipped, so running it again on a run still being measured adds onl
 
     python -m cristallina_scipp.autoreduce /sf/cristallina/data/<pgroup>/raw/run0045 <out> \\
         --window bragg=4.5 --window fluorescence=5.4:6.85 --i0-cutoffs 2 2.5
+
+or every run of catalogue groups, into the catalogue's first `cache` folder that isn't the butler's; `--slurm`
+prints a SLURM job array doing the same, one run per task, instead of running it:
+
+    python -m cristallina_scipp.autoreduce --catalogue p23468.toml --group rocking --group trx [--slurm]
 """
 
 import argparse
 import io
 import json
 import os
+import shlex
+import sys
 import threading
 from pathlib import Path
 
@@ -198,16 +205,63 @@ def _window(text):
     return name, (float(lower), float(upper) if upper else None)
 
 
-def main():
+def _catalogue_runs(path, groups):
+    """The raw run folders of catalogue groups, and the catalogue's own cache folder to reduce them into."""
+    from .catalogue import Catalogue
+
+    cat = Catalogue.load(path)
+    caches = [] if cat.cache is None else cat.cache if isinstance(cat.cache, list) else [cat.cache]
+    out = next((Path(c) for c in caches if not (Path(c) / "cristallina").is_dir()), None)
+    if out is None:
+        raise SystemExit(f"{path}: no `cache` folder of our own to reduce into (only the butler's, or none)")
+    runs = sorted({run for g in groups for run in cat.runs(g)})
+    return [cat.scan_path(run).parents[1] for run in runs], out
+
+
+def slurm_job(runs, out, options):
+    """A SLURM job array reducing one of `runs` (raw run folders) per task into `out`, with `options` (CLI flags)."""
+    # ponytail: no partition, time or account; add them with the beamline's settings
+    command = f'{shlex.quote(sys.executable)} -m cristallina_scipp.autoreduce "$RUN" {shlex.join([str(out), *options])}'
+    return "\n".join([
+        "#!/bin/bash",
+        "#SBATCH --job-name=autoreduce",
+        f"#SBATCH --array=0-{len(runs) - 1}",
+        "#SBATCH --cpus-per-task=4",
+        "#SBATCH --output=autoreduce_%A_%a.log",
+        "export NUMBA_NUM_THREADS=$SLURM_CPUS_PER_TASK OMP_NUM_THREADS=$SLURM_CPUS_PER_TASK",
+        f"RUNS=({' '.join(shlex.quote(str(r)) for r in runs)})",
+        "RUN=${RUNS[$SLURM_ARRAY_TASK_ID]}",
+        command,
+        "",
+    ])
+
+
+def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("run", type=Path, help="raw run folder, e.g. .../raw/run0467")
-    parser.add_argument("out", type=Path, help="folder for <run>.h5")
+    parser.add_argument("run", type=Path, nargs="?", help="raw run folder, e.g. .../raw/run0467")
+    parser.add_argument("out", type=Path, nargs="?", help="folder for <run>.h5")
+    parser.add_argument("--catalogue", type=Path, help="reduce the runs of its --group(s) into its cache folder")
+    parser.add_argument("--group", action="append", default=[], help="catalogue group (repeat for several)")
+    parser.add_argument("--slurm", action="store_true", help="print a SLURM job array instead of reducing")
     parser.add_argument("--window", type=_window, action="append", metavar="NAME=LOWER[:UPPER]",
                         help="energy window in keV, e.g. bragg=4.5 or fluorescence=5.4:6.85 (repeat for several)")
     parser.add_argument("--i0-cutoffs", type=float, nargs="+", default=I0_CUTOFFS, metavar="KEV")
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     windows = dict(args.window) if args.window else WINDOWS
-    print(reduce_run(args.run / "meta" / "scan.json", args.out, windows, i0_cutoffs=args.i0_cutoffs))
+    if args.catalogue:
+        if args.run or not args.group:
+            parser.error("--catalogue takes --group(s) and no run or out folder")
+        runs, out = _catalogue_runs(args.catalogue, args.group)
+    elif args.run and args.out:
+        runs, out = [args.run], args.out
+    else:
+        parser.error("give a run and an out folder, or --catalogue and --group")
+    if args.slurm:
+        options = [f for w, (lo, hi) in windows.items() for f in ("--window", f"{w}={lo}" + (f":{hi}" if hi else ""))]
+        print(slurm_job(runs, out, [*options, "--i0-cutoffs", *map(str, args.i0_cutoffs)]), end="")
+        return
+    for run in runs:
+        print(reduce_run(run / "meta" / "scan.json", out, windows, i0_cutoffs=args.i0_cutoffs))
 
 
 if __name__ == "__main__":

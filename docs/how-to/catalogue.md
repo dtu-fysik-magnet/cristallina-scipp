@@ -14,6 +14,8 @@ Only what the data files do not record:
   (`/sf/cristallina/data/p2xxxx/work/cachedir`, see [`ButlerCache`][cristallina_scipp.cache.ButlerCache]) or one
   written by [`autoreduce`][cristallina_scipp.autoreduce]. Series then take each step's sums, and from the latter its
   readings too, from the first cache that holds them with the series' cutoffs, instead of reading the raw files.
+  Fill the latter with `python -m cristallina_scipp.autoreduce --catalogue p2xxxx.toml --group NAME`, or add
+  `--slurm` for a job array to submit with `sbatch`; notebooks only read caches.
 - **`[rois]`**: named ROIs, `{ left, right, bottom, top }` in pixels (rows `bottom:top`, columns `left:right`, as
   [`ROI`][cristallina_scipp.ROI]).
 - **`[[geometry]]`**: detector calibration by run range, with the keywords of

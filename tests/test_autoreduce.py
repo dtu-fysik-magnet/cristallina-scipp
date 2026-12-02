@@ -1,3 +1,5 @@
+import os
+
 import h5py
 import numpy as np
 import pytest
@@ -125,3 +127,25 @@ def test_images_are_stored_sparse_or_dense_whichever_is_smaller(tmp_path):
         files = [f"/p12345/raw/run0001/data/{acq}.d.h5"]
         got = cache.step(files, "d", 1.0, None, "m", 0.6, (slice(2, 10), slice(1, 20)))[0]
         assert np.array_equal(got, image[2:10, 1:20])
+
+
+def test_a_catalogue_group_is_reduced_into_its_cache_or_as_a_slurm_job(reduced, tmp_path, capsys):
+    import subprocess
+
+    scan, _ = reduced
+    (tmp_path / "p.toml").write_text('raw = "p12345/raw"\ncache = ["ours", "cachedir"]\n'
+                                     '[rois]\n"peak" = { left = 5, right = 40, bottom = 10, top = 50 }\n'
+                                     '[groups."energy"]\nruns = "45"\nroi = "peak"\n')
+    (tmp_path / "cachedir" / "cristallina").mkdir(parents=True)  # the butler's: never written to
+    options = ["--window", "fluorescence=1.5:1.8", "--i0-cutoffs", "0.6"]
+    autoreduce.main(["--catalogue", str(tmp_path / "p.toml"), "--group", "energy", *options])
+    assert capsys.readouterr().out.strip() == str(tmp_path / "ours" / "run0045.h5")
+    assert cs.reduce_scan(scan, channels.JF, channels.JF_I0, cache=tmp_path / "ours", **KW).coords["from_cache"].values.all()
+
+    autoreduce.main(["--catalogue", str(tmp_path / "p.toml"), "--group", "energy", "--slurm", *options])
+    job = tmp_path / "job.sh"
+    job.write_text(capsys.readouterr().out.replace(str(tmp_path / "ours"), str(tmp_path / "from_job")))
+    assert "#SBATCH --array=0-0" in job.read_text()
+    subprocess.run(["bash", job], env={**os.environ, "SLURM_ARRAY_TASK_ID": "0", "SLURM_CPUS_PER_TASK": "1"},
+                   check=True, capture_output=True)  # the task's body, run as SLURM would
+    assert (tmp_path / "from_job" / "run0045.h5").is_file()
