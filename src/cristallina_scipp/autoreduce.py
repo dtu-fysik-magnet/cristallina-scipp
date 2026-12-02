@@ -1,27 +1,32 @@
-"""Sketch: per-step reduction for an automatic-processing service (minibutler, apocalypse).
+"""A cache of our own: each run reduced once to what every series needs, written by a batch job, read by series.
 
-Each step of a run becomes one group of `<out>/runNNNN.h5`, holding what every later analysis needs and nothing it can
-recompute cheaply:
+`reduce_run` writes `<out>/runNNNN.h5`, one group per step, named after its files (`acq0001`, ...):
 
-    step0007/
-        <window>      whole-detector sum (keV, float32) over the pulses present in both detector and I0,
-                      one per energy window, e.g. "bragg" (7.0 keV up) and "fluorescence" (5.5-6.8 keV)
-        i0            I0 per pulse (keV): the I0 detector summed above `i0_cutoff`
+    acq0001/
+        <window>      whole-detector sum (keV, float32) over the pulses present in both detector and I0, one per
+                      energy window; attrs `lower`, `upper` (keV, NaN for none)
+        i0            I0 per pulse (keV), one row per I0 cutoff; attr `cutoffs` (keV)
         pulse_id      the pulses used
-        attrs         windows, i0_cutoff, detector names, package version, and the step's raw files with their
-                      sizes and modification times, so a reader can tell a stale entry from a current one
+        pv_names      the step's PV channels a series reads, and
+        pv_means      their means over the step
+        attrs         detector and I0 names, package version, and the step's raw files with sizes and modification times
 
-Any ROI is then a crop of a stored sum, and Poisson variances follow from the sum (`to_photons`), so a series reads
-one image per step instead of every frame. The frames are read once per step whatever the number of windows.
+Any ROI is a crop of a stored sum, and Poisson variances follow from the sum (`to_photons`), so a series reads one
+small file per run instead of every frame and PV file. Give the folder to `reduce_scan`, `Catalogue.series` or a
+catalogue's `cache` key, before or instead of the butler's cache: `cache=[ours, "<pgroup>/work/cachedir"]`.
 
-    python -m cristallina_scipp.autoreduce /sf/cristallina/data/<pgroup>/raw/run0467 <out_dir>
+Reduce a run, e.g. as a SLURM job once it has finished; steps already written from the same files with the same
+settings are skipped, so running it again on a run still being measured adds only the new steps:
 
-Steps already written from the same files are skipped, so rerunning on a run still being measured adds only new steps.
+    python -m cristallina_scipp.autoreduce /sf/cristallina/data/<pgroup>/raw/run0045 <out> \\
+        --window bragg=4.5 --window fluorescence=5.4:6.85 --i0-cutoffs 2 2.5
 """
 
 import argparse
+import io
 import json
 import os
+import threading
 from pathlib import Path
 
 import h5py
@@ -29,18 +34,20 @@ import numpy as np
 from sfdata import SFScanInfo
 
 from . import channels
+from .cache import step_key
 from .load import _frames, _open
-from .series import _version
+from .series import _pv_means, _pv_names, _reading_pvs, _version
 
-# ponytail: the March 2026 experiment's settings; a job would take the beamline's from its arguments.
+# ponytail: the March 2026 experiment's settings; a job takes the beamline's from its arguments.
 WINDOWS = {"bragg": (7.0, None), "fluorescence": (5.5, 6.8)}  # keV, (lower, upper or None)
-I0_CUTOFF = 2.5  # keV
+I0_CUTOFFS = (2.0, 2.5)  # keV: I0 is stored per pulse for each, since a sum can't be cut again
 
 
-def reduce_step(data, windows=WINDOWS, detector=channels.JF, i0=channels.JF_I0, i0_cutoff=I0_CUTOFF, batch_size=20):
-    """Whole-detector sums per window and I0 per pulse for one step (`SFDataFiles` or `scan[i]`), over the same pulses.
+def reduce_step(data, windows=WINDOWS, detector=channels.JF, i0=channels.JF_I0, i0_cutoffs=I0_CUTOFFS, batch_size=20):
+    """Whole-detector sums per window and I0 per pulse per cutoff for one step (`SFDataFiles` or `scan[i]`), over
+    the same pulses. The frames are read once whatever the number of windows.
 
-    Returns `{"sums": {window: image}, "i0": per-pulse array, "pulse_id": array}`; sums are None if no pulse is in both.
+    Returns `{"sums": {window: image or None}, "i0": (cutoff, pulse) array, "pulse_id": array}`.
     """
     sub = data[(detector, i0)]
     sub.drop_missing(show_stats=False)
@@ -48,17 +55,16 @@ def reduce_step(data, windows=WINDOWS, detector=channels.JF, i0=channels.JF_I0, 
     n = det.nvalid
     pulse_id = np.asarray(det.pids, dtype=np.int64)
     if n == 0:
-        return {"sums": {w: None for w in windows}, "i0": np.empty(0), "pulse_id": pulse_id}
-    every = slice(None), slice(None)
+        return {"sums": {w: None for w in windows}, "i0": np.empty((len(i0_cutoffs), 0)), "pulse_id": pulse_id}
+    every, batch_size = (slice(None), slice(None)), min(batch_size, n)
     sums = {w: 0.0 for w in windows}
-    batch_size = min(batch_size, n)
     for frames in _frames(det, n, *every, batch_size):
         for w, (lower, upper) in windows.items():
             keep = frames >= lower if upper is None else (frames >= lower) & (frames <= upper)
-            sums[w] = sums[w] + np.where(keep, frames, 0).sum(axis=0, dtype=np.float64)
-    i0_per_pulse = np.concatenate([np.where(f < i0_cutoff, 0, f).sum(axis=(1, 2), dtype=np.float64)
-                                   for f in _frames(mon, n, *every, batch_size)])
-    return {"sums": sums, "i0": i0_per_pulse, "pulse_id": pulse_id}
+            sums[w] = sums[w] + np.sum(frames, axis=0, dtype=np.float64, where=keep)
+    per_pulse = [np.stack([np.sum(f, axis=(1, 2), dtype=np.float64, where=f >= c) for c in i0_cutoffs])
+                 for f in _frames(mon, n, *every, batch_size)]
+    return {"sums": sums, "i0": np.concatenate(per_pulse, axis=1), "pulse_id": pulse_id}
 
 
 def _sources(files):
@@ -66,40 +72,124 @@ def _sources(files):
     return json.dumps({Path(f).name: [os.stat(f).st_size, os.stat(f).st_mtime] for f in sorted(files)})
 
 
-def reduce_run(scan_json, out_dir, windows=WINDOWS, detector=channels.JF, i0=channels.JF_I0, i0_cutoff=I0_CUTOFF):
+def reduce_run(scan_json, out_dir, windows=WINDOWS, detector=channels.JF, i0=channels.JF_I0, i0_cutoffs=I0_CUTOFFS):
     """Reduce every step of a run not yet in `<out_dir>/<run>.h5` from the same files; returns that file's path."""
     scan = SFScanInfo(str(scan_json))
     run = Path(scan_json).parents[1].name
     out = Path(out_dir) / f"{run}.h5"
     out.parent.mkdir(parents=True, exist_ok=True)
-    settings = {"windows": json.dumps(windows), "i0_cutoff": i0_cutoff, "detector": detector, "i0": i0}
+    settings = {"windows": json.dumps(windows), "i0_cutoffs": json.dumps(list(i0_cutoffs)), "detector": detector,
+                "i0": i0}
+    pvs = [pv for pv, _ in _reading_pvs(_pv_names(scan.files[0])).values()]
     with h5py.File(out, "a") as h5:
         for i, files in enumerate(scan.files):
-            name, sources = f"step{i:04}", _sources(files)
+            name, sources = step_key(files)[2], _sources(files)
             old = h5.get(name)
             if old is not None and all(old.attrs[k] == v for k, v in {**settings, "sources": sources}.items()):
                 continue
             with _open(scan, i, (detector, i0)) as data:
-                result = reduce_step(data, windows, detector, i0, i0_cutoff)
+                result = reduce_step(data, windows, detector, i0, i0_cutoffs)
+            means = _pv_means(files, pvs)
             if old is not None:
                 del h5[name]
             group = h5.create_group(name)
             for w, image in result["sums"].items():
                 if image is not None:
-                    group.create_dataset(w, data=image.astype(np.float32), chunks=image.shape, compression="gzip",
-                                         shuffle=True)
+                    d = group.create_dataset(w, data=image.astype(np.float32), chunks=image.shape, compression="gzip",
+                                             shuffle=True)
+                    d.attrs.update(lower=windows[w][0], upper=np.nan if windows[w][1] is None else windows[w][1])
             group["i0"], group["pulse_id"] = result["i0"], result["pulse_id"]
-            group.attrs.update(settings, sources=sources, readback=scan.readbacks[i], version=_version())
+            group["i0"].attrs["cutoffs"] = list(i0_cutoffs)
+            group["pv_names"], group["pv_means"] = list(means), list(means.values())
+            group.attrs.update(settings, sources=sources, version=_version())
             h5.flush()  # a reader sees each step as soon as it is written
     return out
+
+
+class ReducedCache:
+    """The folder `reduce_run` writes, read by [`reduce_scan`][cristallina_scipp.reduce_scan] and
+    [`run_readings`][cristallina_scipp.series.run_readings] as `cache`.
+
+    Each run's file is read whole into memory the first time a step of it is asked for, and again only after the
+    file changed. Its steps are trusted to match their raw files, which `reduce_run` checked when it wrote them.
+    """
+
+    def __init__(self, folder):
+        self.path = Path(folder)
+        self._runs, self._lock = {}, threading.Lock()  # run -> (mtime, {acq: step})
+
+    def __repr__(self):
+        return f"ReducedCache({str(self.path)!r})"
+
+    def _step(self, files):
+        if (key := step_key(files)) is None:
+            return None
+        _, run, acq = key
+        path = self.path / f"{run}.h5"
+        with self._lock:  # threads ask for steps of the same run at once: read it once
+            try:
+                mtime = path.stat().st_mtime
+            except FileNotFoundError:
+                return None
+            if self._runs.get(run, (None,))[0] != mtime:
+                self._runs[run] = (mtime, _read_run(path))
+            return self._runs[run][1].get(acq)
+
+    def step(self, files, detector, cutoff, upper_cutoff, i0=None, i0_cutoff=None):
+        """`(image, i0_sum, n_pulses)` of one step, or None if the folder doesn't hold it with these settings."""
+        s = self._step(files)
+        if s is None or s["detector"] != detector or s["i0"] != i0:
+            return None
+        image = s["sums"].get((cutoff, upper_cutoff))
+        rows = [r for c, r in zip(s["i0_cutoffs"], s["i0_sums"]) if c == i0_cutoff]
+        if image is None or not rows:
+            return None
+        return image.astype(np.float64), float(rows[0].sum()), len(s["pulse_id"])
+
+    def pv_means(self, files):
+        """`{pv: mean}` of one step's readings, or None if the folder doesn't hold the step."""
+        s = self._step(files)
+        return None if s is None else s["pv_means"]
+
+    def holds(self, files):
+        """What the folder holds for one step, for the warning when nothing matched."""
+        s = self._step(files)
+        if s is None:
+            return []
+        return [f"{s['detector']} above {lo} keV" + ("" if hi is None else f" and below {hi} keV")
+                for lo, hi in s["sums"]] + [f"{s['i0']} I0 above {c} keV" for c in s["i0_cutoffs"]]
+
+
+def _read_run(path):
+    """Every step of a run file, read whole into memory first: one network transfer instead of one per dataset."""
+    def window(d):
+        upper = float(d.attrs["upper"])
+        return float(d.attrs["lower"]), None if np.isnan(upper) else upper
+
+    with h5py.File(io.BytesIO(path.read_bytes()), "r") as h5:
+        return {acq: {"detector": g.attrs["detector"], "i0": g.attrs["i0"], "pulse_id": g["pulse_id"][()],
+                      "sums": {window(d): d[()] for d in g.values() if "lower" in d.attrs},
+                      "i0_cutoffs": [float(c) for c in g["i0"].attrs["cutoffs"]], "i0_sums": g["i0"][()],
+                      "pv_means": dict(zip(g["pv_names"].asstr()[()], g["pv_means"][()].tolist()))}
+                for acq, g in h5.items()}
+
+
+def _window(text):
+    name, _, bounds = text.partition("=")
+    lower, _, upper = bounds.partition(":")
+    return name, (float(lower), float(upper) if upper else None)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("run", type=Path, help="raw run folder, e.g. .../raw/run0467")
     parser.add_argument("out", type=Path, help="folder for <run>.h5")
+    parser.add_argument("--window", type=_window, action="append", metavar="NAME=LOWER[:UPPER]",
+                        help="energy window in keV, e.g. bragg=4.5 or fluorescence=5.4:6.85 (repeat for several)")
+    parser.add_argument("--i0-cutoffs", type=float, nargs="+", default=I0_CUTOFFS, metavar="KEV")
     args = parser.parse_args()
-    print(reduce_run(args.run / "meta" / "scan.json", args.out))
+    windows = dict(args.window) if args.window else WINDOWS
+    print(reduce_run(args.run / "meta" / "scan.json", args.out, windows, i0_cutoffs=args.i0_cutoffs))
 
 
 if __name__ == "__main__":

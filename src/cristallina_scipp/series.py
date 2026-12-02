@@ -48,7 +48,7 @@ def reserved(name) -> bool:
     return name in RESERVED or name.startswith("temperature_")
 
 
-def run_readings(scan, temperatures=None, steps=None) -> dict[str, sc.Variable]:
+def run_readings(scan, temperatures=None, steps=None, cache=None) -> dict[str, sc.Variable]:
     """Energy, field, transmission and temperatures at each step of a run, along `step`.
 
     A channel missing from the files gives NaN, with a warning. Every
@@ -62,6 +62,8 @@ def run_readings(scan, temperatures=None, steps=None) -> dict[str, sc.Variable]:
         scan: The run's `SFScanInfo`.
         temperatures: Names for thermometers, `{name: channel or PV}`.
         steps: Step indices to read (negative counts from the end); all by default.
+        cache: As for [`reduce_scan`][cristallina_scipp.reduce_scan]; steps a cache holds the readings of
+            (an [`autoreduce.ReducedCache`][cristallina_scipp.autoreduce.ReducedCache]) are not read from the files.
 
     Returns:
         Variables along `step`: `photon_energy` (undulator, keV), `mono_energy`
@@ -74,20 +76,23 @@ def run_readings(scan, temperatures=None, steps=None) -> dict[str, sc.Variable]:
             (`temperature_A`) unless `temperatures` names it, plus
             `temperature_setpoint` (K) when recorded.
     """
-    pvs = {"photon_energy": (channels.FEL_PHOTON_ENERGY, "keV"), "mono_energy": (channels.MONO_ENERGY, "eV"),
-           **{f"field_{axis}": (name, "T") for axis, name in zip("xyz", channels.MAGNET)},
-           **{f"transmission_{k}": (name, "dimensionless") for k, name in zip(("fe", "exp"), channels.ATTENUATORS)}}
-    names = _pv_names(scan.files[0])
-    found = {m[1]: name for name in names if (m := _KELVIN.fullmatch(name))}
-    for label, spec in (temperatures or {}).items():
-        pv = spec if ":" in spec else f"{channels.LAKESHORE}{spec}_KELVIN"
-        found = {k: v for k, v in found.items() if v != pv} | {label: pv}
-    if channels.LAKESHORE_SETPOINT in names:
-        found["setpoint"] = channels.LAKESHORE_SETPOINT
-    pvs |= {f"temperature_{label}": (pv, "K") for label, pv in found.items()}
+    from .load import _caches
+
+    caches = [c for c in _caches(cache) if hasattr(c, "pv_means")]
     indices = range(len(scan)) if steps is None else sorted({i % len(scan) for i in steps})
+
+    def cached(i):
+        return next((m for c in caches if (m := c.pv_means(scan.files[i])) is not None), None)
+
+    pvs = _reading_pvs(set(cached(indices[0]) or ()) or _pv_names(scan.files[0]), temperatures)
+    wanted = [pv for pv, _ in pvs.values()]
+
+    def means(i):  # from a cache holding every reading asked for, else from the step's files
+        m = cached(i)
+        return m if m is not None and all(pv in m for pv in wanted) else _pv_means(scan.files[i], wanted)
+
     with ThreadPoolExecutor(16) as pool:  # each step's files wait on the network; see _open_h5
-        steps_means = list(pool.map(lambda i: _pv_means(scan.files[i], [pv for pv, _ in pvs.values()]), indices))
+        steps_means = list(pool.map(means, indices))
     values = [[_mean(means, pv, warn=n == 0) for pv, _ in pvs.values()] for n, means in enumerate(steps_means)]
     out = {name: sc.array(dims=["step"], values=row, unit=unit)
            for (name, (_, unit)), row in zip(pvs.items(), np.transpose(values))}
@@ -96,6 +101,20 @@ def run_readings(scan, temperatures=None, steps=None) -> dict[str, sc.Variable]:
     out["transmission"] = out["transmission_fe"] * out["transmission_exp"]
     order = ["photon_energy", "mono_energy", "field", "transmission_fe", "transmission_exp", "transmission"]
     return {name: out[name] for name in dict.fromkeys([*order, *out])}
+
+
+def _reading_pvs(names, temperatures=None):
+    """`{reading: (pv, unit)}` that `run_readings` reads, given the channels `names` in a step's files."""
+    pvs = {"photon_energy": (channels.FEL_PHOTON_ENERGY, "keV"), "mono_energy": (channels.MONO_ENERGY, "eV"),
+           **{f"field_{axis}": (name, "T") for axis, name in zip("xyz", channels.MAGNET)},
+           **{f"transmission_{k}": (name, "dimensionless") for k, name in zip(("fe", "exp"), channels.ATTENUATORS)}}
+    found = {m[1]: name for name in names if (m := _KELVIN.fullmatch(name))}
+    for label, spec in (temperatures or {}).items():
+        pv = spec if ":" in spec else f"{channels.LAKESHORE}{spec}_KELVIN"
+        found = {k: v for k, v in found.items() if v != pv} | {label: pv}
+    if channels.LAKESHORE_SETPOINT in names:
+        found["setpoint"] = channels.LAKESHORE_SETPOINT
+    return pvs | {f"temperature_{label}": (pv, "K") for label, pv in found.items()}
 
 
 def _pv_files(files):
@@ -334,7 +353,7 @@ def run_series(scans, detector, i0=None, roi=None, *, labels=None, n_edge=3, sha
             measures.append({"integral": integral["area"],
                              **{k: peak[k] for k in ("center", "fwhm", "height", "area")},
                              "centroid": mom["centroid"], "moment_fwhm": mom["fwhm"]})
-        meta.append(run_readings(scans[run], temperatures))
+        meta.append(run_readings(scans[run], temperatures, cache=reduce_kwargs.get("cache")))
         curves[str(run)] = curve.assign_coords(meta[-1])
         where.append(_where(r, stack, scans[run]))
     summary, readings = _summary(_any(kept), measures, meta, labels, where)
@@ -523,7 +542,7 @@ def split_series(scans, detector, i0=None, roi=None, *, labels=None, axis="x", t
             m |= {f"separation_{name}": two["separation"][name], f"fwhm_{name}": two["fwhm"][name],
                   f"center_{name}": one["center"][name]}
         measures.append(m)
-        meta.append(run_readings(scans[run], temperatures))
+        meta.append(run_readings(scans[run], temperatures, cache=reduce_kwargs.get("cache")))
         where.append(_where(r, stack, scans[run]))
         maps[str(run)], best[str(run)] = data, two["best_fit"]
     summary, readings = _summary(_any(kept), measures, meta, labels, where)
