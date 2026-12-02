@@ -14,6 +14,13 @@
       members: [ButlerCache]
       show_root_heading: false
 
+## Our own cache
+
+::: cristallina_scipp.autoreduce
+    options:
+      members: [reduce_run, reduce_step, ReducedCache]
+      show_root_heading: false
+
 ## Run catalogue
 
 ::: cristallina_scipp.catalogue

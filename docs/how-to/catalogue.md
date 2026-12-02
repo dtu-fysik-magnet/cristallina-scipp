@@ -10,9 +10,10 @@ Only what the data files do not record:
 
 - **`raw`**: the folder with the `runNNNN` directories, absolute or relative to the catalogue file (or folder);
   without it, the catalogue's own folder.
-- **`cache`** (optional): the butler's cache, e.g. `/sf/cristallina/data/p2xxxx/work/cachedir`. Series then take each
-  step's sums from it where its cutoffs match, instead of reading the frames; see
-  [`ButlerCache`][cristallina_scipp.cache.ButlerCache].
+- **`cache`** (optional): a cache folder, or a list of them tried in order: the butler's
+  (`/sf/cristallina/data/p2xxxx/work/cachedir`, see [`ButlerCache`][cristallina_scipp.cache.ButlerCache]) or one
+  written by [`autoreduce`][cristallina_scipp.autoreduce]. Series then take each step's sums, and from the latter its
+  readings too, from the first cache that holds them with the series' cutoffs, instead of reading the raw files.
 - **`[rois]`**: named ROIs, `{ left, right, bottom, top }` in pixels (rows `bottom:top`, columns `left:right`, as
   [`ROI`][cristallina_scipp.ROI]).
 - **`[[geometry]]`**: detector calibration by run range, with the keywords of

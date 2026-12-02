@@ -24,6 +24,13 @@ in an existing notebook or catalogue.
   A run none of whose steps came from the cache gives a warning naming what the cache holds for it, e.g. a
   different cutoff. Series show a progress bar over their runs.
 
+- `cristallina_scipp.autoreduce`: a cache of our own. `reduce_run` (or `python -m cristallina_scipp.autoreduce`,
+  e.g. as a SLURM job) writes one HDF5 file per run with, for each step, the whole-detector sum per energy window,
+  I0 per pulse at each of a few I0 cutoffs, both over the same pulses, and the means of the PVs series read.
+  `ReducedCache` reads such a folder whole per run; `reduce_scan` and `run_readings` take it as `cache`, alone or in
+  a list before the butler's (a folder with a `cristallina` subfolder is taken as the butler's). A catalogue's
+  `cache` can list several folders.
+
 ### Changed
 
 - `reduce_scan` reads a converted Jungfrau file's ROI straight from its `data/<detector>/data` dataset and converts
