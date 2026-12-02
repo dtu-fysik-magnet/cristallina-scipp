@@ -25,7 +25,7 @@ Documentation: <https://dtu-fysik-magnet.github.io/cristallina-scipp/>
 ## Install
 
 ```sh
-pip install "cristallina-scipp @ git+https://github.com/dtu-fysik-magnet/cristallina-scipp.git@v0.2.0"
+pip install "cristallina-scipp @ git+https://github.com/dtu-fysik-magnet/cristallina-scipp.git@v0.3.0"
 ```
 
 Pick a [release](https://github.com/dtu-fysik-magnet/cristallina-scipp/releases); changes are in

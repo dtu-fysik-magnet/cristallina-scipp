@@ -9,6 +9,8 @@ in an existing notebook or catalogue.
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-02
+
 ### Added
 
 - `reduce_scan(..., max_pulses=N)` uses only the first N pulses of each step, the same ones in the detector and I0,
