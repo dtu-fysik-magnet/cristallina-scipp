@@ -23,8 +23,6 @@ in an existing notebook or catalogue.
   and I0 sums may differ by a dropped pulse. The cache is only read.
   A run none of whose steps came from the cache gives a warning naming what the cache holds for it, e.g. a
   different cutoff. Series show a progress bar over their runs.
-- `run_readings`, and so every series, reads the steps' PV files on 16 threads, copying files up to 32 MB into
-  memory first: h5py lets only one thread at a time wait on the network, and these reads are mostly waiting.
 
 ### Changed
 
@@ -36,6 +34,8 @@ in an existing notebook or catalogue.
   other files, which hold hundreds of channels, took as long as reading the frames. Nothing to change in notebooks.
 - `run_readings`, and so every series, reads a step's PVs with h5py from its non-Jungfrau files, instead of opening
   them with sfdata, which set up all of their hundreds of channels: about half of a series' time on the real data.
+- `run_readings`, and so every series, reads the steps' PV files on 16 threads, copying files up to 32 MB into
+  memory first: h5py lets only one thread at a time wait on the network, and these reads are mostly waiting.
 
 ## [0.2.0] - 2026-11-29
 
