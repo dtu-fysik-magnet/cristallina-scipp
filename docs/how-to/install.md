@@ -14,8 +14,8 @@ names their public repositories, pinned to tested commits, and pip or uv fetch t
 Install a release (see [versions](#versions-and-releases)):
 
 ```sh
-pip install "cristallina-scipp @ git+https://github.com/dtu-fysik-magnet/cristallina-scipp.git@v0.2.0"
-pip install "cristallina-scipp[rsm] @ git+https://github.com/dtu-fysik-magnet/cristallina-scipp.git@v0.2.0"  # adds cristallina, for rsm.pixel_hkl
+pip install "cristallina-scipp @ git+https://github.com/dtu-fysik-magnet/cristallina-scipp.git@v0.3.0"
+pip install "cristallina-scipp[rsm] @ git+https://github.com/dtu-fysik-magnet/cristallina-scipp.git@v0.3.0"  # adds cristallina, for rsm.pixel_hkl
 ```
 
 or a local checkout, `pip install /path/to/cristallina-scipp`.
