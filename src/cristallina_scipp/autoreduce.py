@@ -26,7 +26,7 @@ settings are skipped, so running it again on a run still being measured adds onl
 or every run of catalogue groups, into the catalogue's first `cache` folder that isn't the butler's; `--slurm`
 prints a SLURM job array doing the same, one run per task, instead of running it:
 
-    python -m cristallina_scipp.autoreduce --catalogue p23468.toml --group rocking --group trx [--slurm]
+    python -m cristallina_scipp.autoreduce --catalogue p2xxxx.toml --group rocking --group trx [--slurm]
 """
 
 import argparse
