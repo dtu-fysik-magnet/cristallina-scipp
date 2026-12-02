@@ -23,7 +23,9 @@ or pulse subset, and I0 crops cut at or below the I0 cutoff asked for. Two diffe
 
 import ast
 import json
+import pickle
 import re
+import zlib
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -99,7 +101,7 @@ class ButlerCache:
             return
         if func == "perform_image_stack_sum":
             window = (args.get("lower_cutoff_threshold"), args.get("upper_cutoff_threshold"))
-            self._sums.setdefault((key, args.get("channel"), *window), entry / "output.pkl")
+            self._sums.setdefault((key, args.get("channel"), *window), []).append(entry / "output.pkl")
         elif args.get("upper_cutoff", np.inf) == np.inf:
             crop = (args.get("lower_cutoff"), entry / "output.pkl")
             self._crops.setdefault((key, args.get("channel")), []).append(crop)
@@ -108,7 +110,7 @@ class ButlerCache:
         """What the cache holds for one step, e.g. `["JF16T03V02 above 7.0 keV", "JF20T01V01 I0 crops above 2 keV"]`."""
         key = step_key(files)
         sums = [f"{d} above {lo} keV" + (f" and below {hi} keV" if hi is not None else "")
-                for k, d, lo, hi in self._sums if k == key]
+                for k, d, lo, hi in self._sums if k == key]  # what metadata.json lists, even if output.pkl is gone
         crops = [f"{d} I0 crops above {lo} keV" for (k, d), found in self._crops.items() if k == key for lo, _ in found]
         return sums + crops
 
@@ -119,12 +121,21 @@ class ButlerCache:
         number of pulses comes from it, so without one the step is read from the raw files.
         """
         key = step_key(files)
-        found = self._sums.get((key, detector, cutoff, upper_cutoff))
         crops = [path for lower, path in self._crops.get((key, i0), ())
                  if lower is None or (i0_cutoff is not None and lower <= i0_cutoff)]
-        if found is None or not crops:
+        if not crops or (image := self._first(self._sums.get((key, detector, cutoff, upper_cutoff), ()))) is None:
             return None
-        images = np.asarray(self._load(crops[0]))
+        if (images := self._first(crops)) is None:
+            return None
         if i0_cutoff is not None:
             images = np.where(images < i0_cutoff, 0, images)
-        return np.asarray(self._load(found), dtype=np.float64), float(images.sum(dtype=np.float64)), len(images)
+        return image.astype(np.float64), float(images.sum(dtype=np.float64)), len(images)
+
+    def _first(self, paths):
+        """The first of `paths` that loads; None if none does (joblib removed it, or it is still being written)."""
+        for path in paths:
+            try:
+                return np.asarray(self._load(path))
+            except (FileNotFoundError, EOFError, zlib.error, pickle.UnpicklingError):  # gone, or half written
+                continue
+        return None

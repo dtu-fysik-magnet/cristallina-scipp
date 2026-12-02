@@ -81,3 +81,11 @@ def test_a_catalogue_cache_is_used_by_its_series(scan, tmp_path):
     cat = cs.Catalogue.load(tmp_path / "p.toml")
     assert cat.cache == tmp_path / "cachedir"
     assert cat.series("rocking", **KW)["curves"]["55"].coords["from_cache"].values.all()
+
+
+def test_an_entry_without_its_output_is_a_miss(scan, tmp_path):
+    butler(scan, tmp_path / "cachedir", steps=[0, 1])
+    sums = sorted((tmp_path / "cachedir").rglob("perform_image_stack_sum/*/output.pkl"))
+    sums[0].unlink()  # metadata.json stays, as when joblib's output is gone or not yet written
+    cached = cs.reduce_scan(scan, channels.JF, channels.JF_I0, cache=ButlerCache(tmp_path / "cachedir"), **KW)
+    assert cached.coords["from_cache"].values[:2].sum() == 1
