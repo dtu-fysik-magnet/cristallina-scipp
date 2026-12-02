@@ -1,6 +1,7 @@
 # Run catalogue for the synthetic runs used in the run-series tutorial.
 # One file per experiment, shared by everyone; see docs/how-to/catalogue.md.
 raw = "raw"  # relative to this file
+# cache = ["../work/reduced", "../work/cachedir"]  # read before the raw files: see how-to/fast-series.md
 
 [rois]
 "peak A" = { left = 0, right = 64, bottom = 22, top = 38 }

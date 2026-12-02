@@ -42,7 +42,8 @@ DATA_ROOT = Path(os.environ.get("CRISTALLINA_DATA", "/sf/cristallina/data"))
 CATALOGUE = DATA_ROOT / PGROUP / "work" / "catalogue"           # shared checkout (cristallina-catalogue setup)
 RESULTS = DATA_ROOT / PGROUP / "work" / "results" / os.environ.get("USER", "me")
 
-# One set of reduction settings for every series that ends up on the same plot.
+# One set of reduction settings for every series that ends up on the same plot. To read from the catalogue's
+# cache, use cutoffs it holds (see the comments import-pgroup writes, and docs how-to/fast-series).
 REDUCE = dict(
     cutoff=7.0,           # keV: pixel values below are not Bragg photons
     i0_cutoff=2.5,        # keV: the same for the JF I0 detector

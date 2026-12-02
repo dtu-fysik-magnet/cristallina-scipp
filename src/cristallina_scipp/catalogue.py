@@ -635,7 +635,8 @@ def setup(work, source=None, python=None) -> Path:
 
 
 def main(argv=None):
-    """`cristallina-catalogue check PATH` or `cristallina-catalogue setup WORK [--from FILE] [--python PYTHON]`."""
+    """`cristallina-catalogue check PATH`, `cristallina-catalogue setup WORK [--from FILE] [--python PYTHON]` or
+    `cristallina-catalogue import-pgroup NAME [--reduced FOLDER]`."""
     import argparse
     import sys
 
@@ -649,7 +650,18 @@ def main(argv=None):
     p_setup.add_argument("--from", dest="source", help="catalogue file or folder to start from")
     p_setup.add_argument("--python", help="interpreter the hook checks pushes with, one every member can run "
                                           "(default: this one)")
+    p_import = sub.add_parser("import-pgroup", help="print a catalogue file from the beamline's pgroup module")
+    p_import.add_argument("name", help="the module's name, e.g. p2xxxx")
+    p_import.add_argument("--path", help="folder holding the module, if it isn't installed (e.g. .../pgroup_module/src)")
+    p_import.add_argument("--reduced", help="our reduced cache folder (default: <pgroup>/work/reduced)")
     args = parser.parse_args(argv)
+    if args.command == "import-pgroup":
+        from .pgroup import catalogue_toml
+
+        if args.path:
+            sys.path.insert(0, args.path)
+        print(catalogue_toml(args.name, reduced=args.reduced))
+        return 0
     if args.command == "check":
         errors, warnings = check(args.path, raw=not args.no_raw)
         for line in errors:

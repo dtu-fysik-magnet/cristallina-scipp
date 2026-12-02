@@ -15,7 +15,8 @@ Only what the data files do not record:
   written by [`autoreduce`][cristallina_scipp.autoreduce]. Series then take each step's sums, and from the latter its
   readings too, from the first cache that holds them with the series' cutoffs, instead of reading the raw files.
   Fill the latter with `python -m cristallina_scipp.autoreduce --catalogue p2xxxx.toml --group NAME`, or add
-  `--slurm` for a job array to submit with `sbatch`; notebooks only read caches.
+  `--slurm` for a job array to submit with `sbatch`; notebooks only read caches. See
+  [fast series](fast-series.md), which also starts a catalogue from the beamline's pgroup module.
 - **`[rois]`**: named ROIs, `{ left, right, bottom, top }` in pixels (rows `bottom:top`, columns `left:right`, as
   [`ROI`][cristallina_scipp.ROI]).
 - **`[[geometry]]`**: detector calibration by run range, with the keywords of
