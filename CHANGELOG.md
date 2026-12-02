@@ -23,6 +23,8 @@ in an existing notebook or catalogue.
   and I0 sums may differ by a dropped pulse. The cache is only read.
   A run none of whose steps came from the cache gives a warning naming what the cache holds for it, e.g. a
   different cutoff. Series show a progress bar over their runs.
+- `run_readings`, and so every series, reads the steps' PV files on 16 threads, copying files up to 32 MB into
+  memory first: h5py lets only one thread at a time wait on the network, and these reads are mostly waiting.
 
 ### Changed
 

@@ -125,8 +125,8 @@ def test_reduce_scan_opens_only_the_detector_files(tmp_path, monkeypatch):
     assert [f for f in opened if "SIMDATA" in f]
 
 
-def test_run_readings_reads_pvs_without_sfdata_or_detector_files(tmp_path, monkeypatch):
-    import h5py
+@pytest.mark.parametrize("in_memory", [32e6, 0], ids=["copied into memory", "opened directly"])
+def test_run_readings_reads_pvs_without_sfdata_or_detector_files(tmp_path, monkeypatch, in_memory):
     import sfdata.sfdatafiles
 
     from cristallina_scipp import series
@@ -134,8 +134,9 @@ def test_run_readings_reads_pvs_without_sfdata_or_detector_files(tmp_path, monke
     scan = SFScanInfo(str(testing.rocking_scan(tmp_path, field=0.5)))
     with scan[3] as step:
         expected = {n: np.mean(step[n].data) for n in (channels.FEL_PHOTON_ENERGY, channels.MAGNET[2])}
-    opened, real = [], h5py.File
-    monkeypatch.setattr(series.h5py, "File", lambda fn, *a, **k: opened.append(fn) or real(fn, *a, **k))
+    opened, real = [], series._open_h5
+    monkeypatch.setattr(series, "_IN_MEMORY", in_memory)
+    monkeypatch.setattr(series, "_open_h5", lambda fn: opened.append(fn) or real(fn))
     monkeypatch.setattr(sfdata.sfdatafiles, "SFDataFile", None)  # sfdata would build every channel
     readings = cs.run_readings(scan)
     assert opened and not [f for f in opened if ".JF" in f]

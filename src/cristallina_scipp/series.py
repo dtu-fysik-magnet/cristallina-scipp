@@ -13,8 +13,11 @@ pp.plot(series["summary"]["integral"], coords=["photon_energy"])
 ```
 """
 
+import io
 import json
+import os
 import re
+from concurrent.futures import ThreadPoolExecutor
 import warnings
 from datetime import datetime, timezone
 from importlib.metadata import PackageNotFoundError, version
@@ -83,10 +86,9 @@ def run_readings(scan, temperatures=None, steps=None) -> dict[str, sc.Variable]:
         found["setpoint"] = channels.LAKESHORE_SETPOINT
     pvs |= {f"temperature_{label}": (pv, "K") for label, pv in found.items()}
     indices = range(len(scan)) if steps is None else sorted({i % len(scan) for i in steps})
-    values = []
-    for n, i in enumerate(indices):
-        means = _pv_means(scan.files[i], [pv for pv, _ in pvs.values()])
-        values.append([_mean(means, pv, warn=n == 0) for pv, _ in pvs.values()])
+    with ThreadPoolExecutor(16) as pool:  # each step's files wait on the network; see _open_h5
+        steps_means = list(pool.map(lambda i: _pv_means(scan.files[i], [pv for pv, _ in pvs.values()]), indices))
+    values = [[_mean(means, pv, warn=n == 0) for pv, _ in pvs.values()] for n, means in enumerate(steps_means)]
     out = {name: sc.array(dims=["step"], values=row, unit=unit)
            for (name, (_, unit)), row in zip(pvs.items(), np.transpose(values))}
     b = [out.pop(f"field_{axis}") for axis in "xyz"]
@@ -101,11 +103,25 @@ def _pv_files(files):
     return [f for f in files if ".JF" not in f and "PVCHANNELS" not in f]
 
 
+_IN_MEMORY = 32e6  # bytes: PV files up to this size are copied into memory before h5py opens them
+
+
+def _open_h5(fn):
+    """`h5py.File(fn)`, from a copy in memory if the file is small.
+
+    h5py holds one lock for every HDF5 call, network reads included, so threads opening files directly wait on each
+    other; reading the bytes with plain Python runs in parallel, and h5py then parses them in memory.
+    """
+    if os.path.getsize(fn) <= _IN_MEMORY:
+        return h5py.File(io.BytesIO(Path(fn).read_bytes()), "r")
+    return h5py.File(fn, "r")
+
+
 def _pv_names(files):
     """Every channel in a step's non-detector files."""
     names = set()
     for fn in _pv_files(files):
-        with h5py.File(fn, "r") as h5:
+        with _open_h5(fn) as h5:
             names.update(h5.get("data", h5))
     return names
 
@@ -115,7 +131,7 @@ def _pv_means(files, names):
     up every one of their hundreds of channels, which over the network takes far longer than reading a few."""
     out = {}
     for fn in _pv_files(files):
-        with h5py.File(fn, "r") as h5:
+        with _open_h5(fn) as h5:
             root = h5.get("data", h5)
             out |= {n: float(np.mean(root[n]["data"][()])) for n in names if n in root}
     return out
