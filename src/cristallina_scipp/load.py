@@ -282,9 +282,8 @@ def reduce_scan(
     i0_image = False
 
     def cached(i):  # the first cache holding step i, its image cropped to the ROI; None if none does
-        hits = (c.step(scan.files[i], detector, cutoff, upper_cutoff, i0, i0_cutoff) for c in caches)
-        hit = next((h for h in hits if h is not None), None)
-        return None if hit is None else (hit[0][rows, cols], *hit[1:])
+        hits = (c.step(scan.files[i], detector, cutoff, upper_cutoff, i0, i0_cutoff, (rows, cols)) for c in caches)
+        return next((h for h in hits if h is not None), None)
 
     # ponytail: 4 threads (zlib and numpy release the GIL), about the cores one raw read decompresses on
     with ThreadPoolExecutor(4) as pool:

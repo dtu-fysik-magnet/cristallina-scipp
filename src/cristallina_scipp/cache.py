@@ -114,8 +114,8 @@ class ButlerCache:
         crops = [f"{d} I0 crops above {lo} keV" for (k, d), found in self._crops.items() if k == key for lo, _ in found]
         return sums + crops
 
-    def step(self, files, detector, cutoff, upper_cutoff, i0=None, i0_cutoff=None):
-        """`(image, i0_sum, n_pulses)` of one step from the cache, or None if the cache doesn't hold it.
+    def step(self, files, detector, cutoff, upper_cutoff, i0=None, i0_cutoff=None, region=(slice(None), slice(None))):
+        """`(image[region], i0_sum, n_pulses)` of one step from the cache, or None if the cache doesn't hold it.
 
         `image` is the whole detector and `n_pulses` the number of I0 pulses. Only an image `i0` is cached, and the
         number of pulses comes from it, so without one the step is read from the raw files.
@@ -128,7 +128,7 @@ class ButlerCache:
         if (images := self._first(crops)) is None:
             return None
         kept = None if i0_cutoff is None else images >= i0_cutoff  # cut inside the sum: no copy of ~200 MB of crops
-        return image.astype(np.float64), float(np.sum(images, dtype=np.float64, where=kept)), len(images)
+        return image[region].astype(np.float64), float(np.sum(images, dtype=np.float64, where=kept)), len(images)
 
     def _first(self, paths):
         """The first of `paths` that loads; None if none does (joblib removed it, or it is still being written)."""
