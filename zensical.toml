@@ -17,6 +17,7 @@ nav = [
     {"Check the beam and the photon energy" = "how-to/beam-checks.md"},
     {"Find the sample" = "how-to/sample-search.md"},
     {"Describe the experiment" = "how-to/catalogue.md"},
+    {"Fast series at the beamline" = "how-to/fast-series.md"},
     {"Correct for transmission and absorption" = "how-to/corrections.md"},
     {"Decide whether a reflection is split" = "how-to/split-peaks.md"},
     {"Use scattering angles" = "how-to/pixel-angles.md"},

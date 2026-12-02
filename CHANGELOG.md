@@ -32,6 +32,11 @@ in an existing notebook or catalogue.
   `cache` can list several folders. `--catalogue FILE --group NAME` reduces a group's runs into the catalogue's
   own cache folder, and `--slurm` prints that as a SLURM job array instead.
 
+- `cristallina-catalogue import-pgroup p2xxxx` prints a catalogue file from the beamline's pgroup module: `raw`,
+  `cache` (our reduced folder, then the butler's), and its ROIs under the names its notebooks use
+  (`"S8.peak_060_top"`), with its cutoffs, the butler's jobs and the matching `autoreduce` command as comments.
+  New how-to, "Fast series at the beamline".
+
 ### Changed
 
 - `reduce_scan` reads a converted Jungfrau file's ROI straight from its `data/<detector>/data` dataset and converts

@@ -15,11 +15,14 @@
 | `batch_fitter`, `data_sorter`, `plot_overlap`, `load_and_plot_intensities_series`, `extraxt_sum_intensity`, `integrate_omega_roi_trapz_bgsub` | [run series](../tutorials/run-series.md): [`Catalogue.series`][cristallina_scipp.catalogue.Catalogue.series] |
 | `I / f(E)` with `interp1d` of the run-45 fluorescence, `get_run_transmission` | [corrections](corrections.md): `correct_absorption` (multiplies; `exponent=-1` reproduces the division), `correct_transmission` |
 | run lists retyped per notebook, `setup/roi_peaks.py`, `setup/rsmconfig.py`, `roi_map` | a [run catalogue](catalogue.md) |
+| `pg.rois.S8.peak_060_top`, `pg.parameters` from the pgroup module | `cristallina-catalogue import-pgroup p2xxxx`, then `cat.rois["S8.peak_060_top"]` ([fast series](fast-series.md)) |
+| `calculate_JF_stacks` again, to get the butler's cached result | a catalogue `cache`, read by every series ([fast series](fast-series.md)) |
 | `interactive_scan_plot` | `pp.slicer(stack / stack.coords["i0"], keep=["y", "x"])` |
 | `collapsed_axis_plot` | `pp.plot(crop(stack, roi).sum("y"))` (readback against x or 2θ) |
 | `RSM` + `RSM_interpolate` | [`pixel_hkl`][cristallina_scipp.rsm.pixel_hkl] + [`histogram`][cristallina_scipp.rsm.histogram] |
 
 Kept as they are: `calculate_image_histograms` (choosing the energy window), `cristallina.rsm`'s geometry and
-the pgroup bookkeeping module. `cristallina.utils.ROI` and the channel names used here are copied as
+the pgroup module, which stays the beamline's: its ROIs and cutoffs are translated into the catalogue, not imported
+by series. `cristallina.utils.ROI` and the channel names used here are copied as
 [`ROI`][cristallina_scipp.ROI] and `cristallina_scipp.channels`, so only the RSM needs `cristallina` installed;
 cristallina's own ROIs work wherever a `ROI` is expected.

@@ -15,7 +15,10 @@ there, with photon-counting errors carried through every step.
 - **Map**: scattering angles and binned reciprocal-space maps.
 
 Start an analysis by copying `notebooks/experiment_template.ipynb`: run overview, energy and field series,
-corrections, and saved results, from one shared run catalogue.
+corrections, and saved results, from one shared run catalogue. At the beamline, start the catalogue from the
+experiment's pgroup module (`cristallina-catalogue import-pgroup p2xxxx`) and read the butler's cache or our own
+([fast series](https://dtu-fysik-magnet.github.io/cristallina-scipp/how-to/fast-series/)): seconds per series
+instead of minutes.
 
 Documentation: <https://dtu-fysik-magnet.github.io/cristallina-scipp/>
 

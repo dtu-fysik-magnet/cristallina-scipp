@@ -27,6 +27,13 @@
     options:
       show_root_heading: false
 
+## From the pgroup module
+
+::: cristallina_scipp.pgroup
+    options:
+      members: [catalogue_toml]
+      show_root_heading: false
+
 ## Run series
 
 ::: cristallina_scipp.series
