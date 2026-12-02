@@ -127,9 +127,8 @@ class ButlerCache:
             return None
         if (images := self._first(crops)) is None:
             return None
-        if i0_cutoff is not None:
-            images = np.where(images < i0_cutoff, 0, images)
-        return image.astype(np.float64), float(images.sum(dtype=np.float64)), len(images)
+        kept = None if i0_cutoff is None else images >= i0_cutoff  # cut inside the sum: no copy of ~200 MB of crops
+        return image.astype(np.float64), float(np.sum(images, dtype=np.float64, where=kept)), len(images)
 
     def _first(self, paths):
         """The first of `paths` that loads; None if none does (joblib removed it, or it is still being written)."""

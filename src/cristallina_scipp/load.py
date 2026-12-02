@@ -5,6 +5,7 @@ Jungfrau gain/pedestal/geometry corrections; these functions only wrap the
 results as labelled scipp objects.
 """
 
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from pathlib import Path
 from dataclasses import dataclass, field, replace
@@ -279,14 +280,21 @@ def reduce_scan(
     caches = _caches(cache)
     images, i0_sums, n_pulses, from_cache = [], [], [], []
     i0_image = False
-    for i in range(len(scan)):
-        files = scan.files[i] if caches and getattr(scan, "files", None) else ()
-        hits = (c.step(files, detector, cutoff, upper_cutoff, i0, i0_cutoff) for c in caches)
+
+    def cached(i):  # the first cache holding step i, its image cropped to the ROI; None if none does
+        hits = (c.step(scan.files[i], detector, cutoff, upper_cutoff, i0, i0_cutoff) for c in caches)
         hit = next((h for h in hits if h is not None), None)
+        return None if hit is None else (hit[0][rows, cols], *hit[1:])
+
+    # ponytail: 4 threads (zlib and numpy release the GIL), about the cores one raw read decompresses on
+    with ThreadPoolExecutor(4) as pool:
+        found = list(pool.map(cached, range(len(scan)))) if caches and getattr(scan, "files", None) else []
+    for i in range(len(scan)):
+        hit = found[i] if found else None
         from_cache.append(hit is not None)
         if hit is not None:
             image, i0_sum, n = hit
-            images.append(image[rows, cols])
+            images.append(image)
             i0_sums.append(i0_sum)
             n_pulses.append(n)
             i0_image = True  # only image I0s are cached
