@@ -104,6 +104,14 @@ class ButlerCache:
             crop = (args.get("lower_cutoff"), entry / "output.pkl")
             self._crops.setdefault((key, args.get("channel")), []).append(crop)
 
+    def holds(self, files):
+        """What the cache holds for one step, e.g. `["JF16T03V02 above 7.0 keV", "JF20T01V01 I0 crops above 2 keV"]`."""
+        key = step_key(files)
+        sums = [f"{d} above {lo} keV" + (f" and below {hi} keV" if hi is not None else "")
+                for k, d, lo, hi in self._sums if k == key]
+        crops = [f"{d} I0 crops above {lo} keV" for (k, d), found in self._crops.items() if k == key for lo, _ in found]
+        return sums + crops
+
     def step(self, files, detector, cutoff, upper_cutoff, i0=None, i0_cutoff=None):
         """`(image, i0_sum, n_pulses)` of one step from the cache, or None if the cache doesn't hold it.
 

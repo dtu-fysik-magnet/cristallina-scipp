@@ -308,6 +308,8 @@ def reduce_scan(
                 i0_sums.append(np.sum(_batched_sum(sub[i0], i0_cutoff, None, slice(None), slice(None), batch_size,
                                                    max_pulses)))
 
+    if caches and not any(from_cache):
+        warnings.warn(_no_cache_hit(scan, caches, detector, cutoff, upper_cutoff, i0_cutoff), stacklevel=2)
     shapes = {np.shape(im) for im in images if im is not None}
     if not shapes:
         raise NoBeam(f"{getattr(scan, 'fname', 'scan')}: no step has a pulse in both {' and '.join(names)}")
@@ -332,6 +334,14 @@ def reduce_scan(
         coords["i0"] = sc.array(dims=["step"], values=i0_sums, unit=i0_unit)
     da = sc.DataArray(sc.array(dims=["step", "y", "x"], values=values, unit="keV"), coords=coords)
     return da if photon_energy is None else to_photons(da, photon_energy)
+
+
+def _no_cache_hit(scan, caches, detector, cutoff, upper_cutoff, i0_cutoff):
+    """Why a run asked to use a cache read none of it: what was asked, and what the cache holds for the run."""
+    asked = f"{detector} above {cutoff} keV" + (f" and below {upper_cutoff} keV" if upper_cutoff is not None else "")
+    held = sorted({w for c in caches if hasattr(c, "holds") for f in getattr(scan, "files", ()) for w in c.holds(f)})
+    return (f"{getattr(scan, 'fname', 'scan')}: no step came from the cache; all were read from the raw files. Asked "
+            f"for {asked} with I0 above {i0_cutoff} keV; the cache holds {'; '.join(held) or 'nothing for this run'}")
 
 
 _BUTLER = {}  # folder -> ButlerCache, so a series indexes the cache once and then only its new entries

@@ -23,6 +23,7 @@ from pathlib import Path
 import h5py
 import numpy as np
 import scipp as sc
+from tqdm.auto import tqdm
 
 from . import channels
 from .load import NoBeam, reduce_scan
@@ -295,7 +296,7 @@ def run_series(scans, detector, i0=None, roi=None, *, labels=None, n_edge=3, sha
     runs = list(scans)
     labels = labels or {}
     measures, meta, curves, where, i0_unit, kept = [], [], {}, [], None, []
-    for run in runs:
+    for run in tqdm(runs, desc="runs", leave=False):
         r = roi.get(run) if isinstance(roi, dict) else roi
         stack = _reduce(scans[run], run, detector, i0, r, reduce_kwargs)
         if stack is None:
@@ -483,7 +484,7 @@ def split_series(scans, detector, i0=None, roi=None, *, labels=None, axis="x", t
     runs = list(scans)
     labels = labels or {}
     measures, meta, where, maps, best, kept = [], [], [], {}, {}, []
-    for run in runs:
+    for run in tqdm(runs, desc="runs", leave=False):
         r = roi.get(run) if isinstance(roi, dict) else roi
         stack = _reduce(scans[run], run, detector, i0, r, reduce_kwargs)
         if stack is None:

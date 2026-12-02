@@ -51,14 +51,17 @@ def test_the_cache_is_used_only_where_it_matches(scan, tmp_path):
     reduce = lambda **kw: cs.reduce_scan(scan, channels.JF, channels.JF_I0, cache=cache, **{**KW, **kw})  # noqa: E731
     assert reduce().coords["from_cache"].values[0]
     for other in (dict(cutoff=1.6), dict(upper_cutoff=1.8), dict(i0_cutoff=0.4), dict(i0_cutoff=None)):
-        assert not reduce(**other).coords["from_cache"].values.any(), other  # cutoffs the cache can't reproduce
+        with pytest.warns(UserWarning, match="no step came from the cache") as warned:  # cutoffs it can't reproduce
+            assert not reduce(**other).coords["from_cache"].values.any(), other
+    assert "holds JF16T03V02 above 1.5 keV; JF20T01V01 I0 crops above 0.5 keV" in str(warned[-1].message)
     assert reduce(i0_cutoff=0.9).coords["from_cache"].values[0]  # I0 crops cut at 0.5 can be cut again higher
 
 
 def test_a_series_picks_up_steps_the_butler_finishes_later(scan, tmp_path):
     cache = ButlerCache(tmp_path / "cachedir")
     reduce = lambda: cs.reduce_scan(scan, channels.JF, channels.JF_I0, cache=cache, **KW)  # noqa: E731
-    assert not reduce().coords["from_cache"].values.any()
+    with pytest.warns(UserWarning, match="holds nothing for this run"):
+        assert not reduce().coords["from_cache"].values.any()
     butler(scan, tmp_path / "cachedir")
     assert reduce().coords["from_cache"].values.all()
 

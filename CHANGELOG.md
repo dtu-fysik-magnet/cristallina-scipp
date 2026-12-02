@@ -21,6 +21,8 @@ in an existing notebook or catalogue.
   I0 cutoff match, and reads the raw files for the other steps. A catalogue's `cache` key sets it for every series.
   The `from_cache` coord says which steps came from the cache; those use all of the step's pulses, and their detector
   and I0 sums may differ by a dropped pulse. The cache is only read.
+  A run none of whose steps came from the cache gives a warning naming what the cache holds for it, e.g. a
+  different cutoff. Series show a progress bar over their runs.
 
 ### Changed
 
