@@ -24,6 +24,7 @@ or pulse subset, and I0 crops cut at or below the I0 cutoff asked for. Two diffe
 import ast
 import json
 import re
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import numpy as np
@@ -48,6 +49,15 @@ def _value(text):
         return {"inf": np.inf}.get(text, text)
 
 
+def _arguments(entry):
+    """An entry's call arguments from its `metadata.json`, or None if it has none (yet)."""
+    try:
+        meta = json.loads((entry / "metadata.json").read_text())
+    except (FileNotFoundError, NotADirectoryError, json.JSONDecodeError):
+        return None
+    return {k: _value(v) for k, v in meta["input_args"].items()}
+
+
 class ButlerCache:
     """The joblib cache of `cristallina.analysis` under `cachedir`, e.g. `/sf/cristallina/data/<pgroup>/work/cachedir`.
 
@@ -67,28 +77,32 @@ class ButlerCache:
     def __repr__(self):
         return f"ButlerCache({str(self.path.parents[1])!r})"
 
-    def refresh(self):
-        """Index entries added since the last call."""
+    def refresh(self, threads=32):
+        """Index entries added since the last call.
+
+        Each entry's `metadata.json` is a separate small file, and over a network filesystem each read waits on a
+        round trip, so `threads` read them side by side: a beamtime's cache holds 100,000 of them.
+        """
         for func in ("perform_image_stack_sum", "perform_image_roi_crop"):
             folder = self.path / func
-            for entry in folder.iterdir() if folder.is_dir() else ():
-                if entry in self._seen or not (entry / "metadata.json").is_file():
-                    continue  # joblib writes metadata.json after output.pkl: without it, the entry is incomplete
-                self._seen.add(entry)
-                meta = json.loads((entry / "metadata.json").read_text())
-                args = {k: _value(v) for k, v in meta["input_args"].items()}
-                if (key := step_key(args.get("filesets") or ())) is None or args.get("preview"):
-                    continue
-                if args.get("roi") is not None or args.get("pid_subset") is not None:
-                    continue
-                if args.get("alignment_channels") is not None:
-                    continue
-                if func == "perform_image_stack_sum":
-                    window = (args.get("lower_cutoff_threshold"), args.get("upper_cutoff_threshold"))
-                    self._sums.setdefault((key, args.get("channel"), *window), entry / "output.pkl")
-                elif args.get("upper_cutoff", np.inf) == np.inf:
-                    lower = args.get("lower_cutoff")
-                    self._crops.setdefault((key, args.get("channel")), []).append((lower, entry / "output.pkl"))
+            new = [e for e in (folder.iterdir() if folder.is_dir() else ()) if e not in self._seen]
+            with ThreadPoolExecutor(threads) as pool:
+                for entry, args in zip(new, pool.map(_arguments, new)):
+                    if args is not None:  # joblib writes metadata.json after output.pkl: without it, not yet done
+                        self._seen.add(entry)
+                        self._add(func, entry, args)
+
+    def _add(self, func, entry, args):
+        if (key := step_key(args.get("filesets") or ())) is None or args.get("preview"):
+            return
+        if any(args.get(k) is not None for k in ("roi", "pid_subset", "alignment_channels")):
+            return
+        if func == "perform_image_stack_sum":
+            window = (args.get("lower_cutoff_threshold"), args.get("upper_cutoff_threshold"))
+            self._sums.setdefault((key, args.get("channel"), *window), entry / "output.pkl")
+        elif args.get("upper_cutoff", np.inf) == np.inf:
+            crop = (args.get("lower_cutoff"), entry / "output.pkl")
+            self._crops.setdefault((key, args.get("channel")), []).append(crop)
 
     def step(self, files, detector, cutoff, upper_cutoff, i0=None, i0_cutoff=None):
         """`(image, i0_sum, n_pulses)` of one step from the cache, or None if the cache doesn't hold it.
