@@ -25,6 +25,7 @@ import ast
 import json
 import pickle
 import re
+import threading
 import zlib
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -64,7 +65,8 @@ class ButlerCache:
     """The joblib cache of `cristallina.analysis` under `cachedir`, e.g. `/sf/cristallina/data/<pgroup>/work/cachedir`.
 
     Give it to [`reduce_scan`][cristallina_scipp.reduce_scan] as `cache`. Its index of the cache is updated with new
-    entries each time `reduce_scan` starts, so steps the butler has finished since are used.
+    entries once per `reduce_scan` that reaches it (a cache in front holding every step leaves it alone), so steps
+    the butler has finished since are used.
     """
 
     def __init__(self, cachedir):
@@ -75,9 +77,20 @@ class ButlerCache:
         self._seen = set()
         self._sums = {}  # (step, detector, lower, upper) -> output.pkl
         self._crops = {}  # (step, detector) -> [(lower, output.pkl)]
+        self._fresh, self._lock = False, threading.Lock()
 
     def __repr__(self):
         return f"ButlerCache({str(self.path.parents[1])!r})"
+
+    def expire(self):
+        """Index new entries before the next lookup."""
+        self._fresh = False
+
+    def _ensure_fresh(self):
+        with self._lock:  # reduce_scan looks steps up on several threads
+            if not self._fresh:
+                self.refresh()
+                self._fresh = True
 
     def refresh(self, threads=32):
         """Index entries added since the last call.
@@ -108,6 +121,7 @@ class ButlerCache:
 
     def holds(self, files):
         """What the cache holds for one step, e.g. `["JF16T03V02 above 7.0 keV", "JF20T01V01 I0 crops above 2 keV"]`."""
+        self._ensure_fresh()
         key = step_key(files)
         sums = [f"{d} above {lo} keV" + (f" and below {hi} keV" if hi is not None else "")
                 for k, d, lo, hi in self._sums if k == key]  # what metadata.json lists, even if output.pkl is gone
@@ -120,6 +134,7 @@ class ButlerCache:
         `image` is the whole detector and `n_pulses` the number of I0 pulses. Only an image `i0` is cached, and the
         number of pulses comes from it, so without one the step is read from the raw files.
         """
+        self._ensure_fresh()
         key = step_key(files)
         crops = [path for lower, path in self._crops.get((key, i0), ())
                  if lower is None or (i0_cutoff is not None and lower <= i0_cutoff)]

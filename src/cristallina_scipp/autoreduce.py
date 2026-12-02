@@ -3,8 +3,10 @@
 `reduce_run` writes `<out>/runNNNN.h5`, one group per step, named after its files (`acq0001`, ...):
 
     acq0001/
-        <window>      whole-detector sum (keV, float32) over the pulses present in both detector and I0, one per
-                      energy window; attrs `lower`, `upper` (keV, NaN for none)
+        <window>      whole-detector sum (keV) over the pulses present in both detector and I0, one per energy
+                      window; attrs `lower`, `upper` (keV, NaN for none). Stored sparse if under half its pixels
+                      are nonzero, as a group of `index` (flat pixel index) and `value` (float32) with attr
+                      `shape`, else as a float32 image without compression (noise doesn't compress)
         i0            I0 per pulse (keV), one row per I0 cutoff; attr `cutoffs` (keV)
         pulse_id      the pulses used
         pv_names      the step's PV channels a series reads, and
@@ -95,9 +97,7 @@ def reduce_run(scan_json, out_dir, windows=WINDOWS, detector=channels.JF, i0=cha
             group = h5.create_group(name)
             for w, image in result["sums"].items():
                 if image is not None:
-                    chunks = tuple(min(128, n) for n in image.shape)  # an ROI decodes only the chunks it covers
-                    d = group.create_dataset(w, data=image.astype(np.float32), chunks=chunks, compression="gzip",
-                                             shuffle=True)
+                    d = _store(group, w, image)
                     d.attrs.update(lower=windows[w][0], upper=np.nan if windows[w][1] is None else windows[w][1])
             group["i0"], group["pulse_id"] = result["i0"], result["pulse_id"]
             group["i0"].attrs["cutoffs"] = list(i0_cutoffs)
@@ -112,7 +112,7 @@ class ReducedCache:
     [`run_readings`][cristallina_scipp.series.run_readings] as `cache`.
 
     Each run's file is read whole into memory the first time a step of it is asked for, and again only after the
-    file changed; an image is decoded only when asked for, and only over the region asked for. Its steps are trusted to match their raw files, which `reduce_run` checked when it wrote them.
+    file changed; an image is decoded only when asked for. Its steps are trusted to match their raw files, which `reduce_run` checked when it wrote them.
     """
 
     def __init__(self, folder):
@@ -141,11 +141,15 @@ class ReducedCache:
         s = self._step(files)
         if s is None or s["detector"] != detector or s["i0"] != i0:
             return None
-        image = s["sums"].get((cutoff, upper_cutoff))
+        stored = s["sums"].get((cutoff, upper_cutoff))
         rows = [r for c, r in zip(s["i0_cutoffs"], s["i0_sums"]) if c == i0_cutoff]
-        if image is None or not rows:
+        if stored is None or not rows:
             return None
-        return image[region].astype(np.float64), float(rows[0].sum()), len(s["pulse_id"])
+        if isinstance(stored, h5py.Dataset):
+            return stored[region].astype(np.float64), float(rows[0].sum()), len(s["pulse_id"])
+        image = np.zeros(stored.attrs["shape"])
+        image.flat[stored["index"][()]] = stored["value"][()]
+        return image[region], float(rows[0].sum()), len(s["pulse_id"])
 
     def pv_means(self, files):
         """`{pv: mean}` of one step's readings, or None if the folder doesn't hold the step."""
@@ -161,9 +165,21 @@ class ReducedCache:
                 for lo, hi in s["sums"]] + [f"{s['i0']} I0 above {c} keV" for c in s["i0_cutoffs"]]
 
 
+def _store(group, name, image):
+    """An image as `group[name]`: sparse if that is smaller, since gzip decodes zeros pixel by pixel; else dense."""
+    nonzero = np.flatnonzero(image)
+    if 2 * nonzero.size >= image.size:  # 8 bytes per sparse pixel against 4 per dense one
+        return group.create_dataset(name, data=image.astype(np.float32))
+    d = group.create_group(name)
+    d.create_dataset("index", data=nonzero.astype(np.int32), compression="gzip", shuffle=True)
+    d.create_dataset("value", data=image.flat[nonzero].astype(np.float32), compression="gzip", shuffle=True)
+    d.attrs["shape"] = image.shape
+    return d
+
+
 def _read_run(path):
     """Every step of a run file, read whole into memory first: one network transfer instead of one per dataset. The
-    images stay h5py datasets of the in-memory file, decoded when sliced."""
+    images stay h5py groups of the in-memory file, decoded when a step is asked for."""
     def window(d):
         upper = float(d.attrs["upper"])
         return float(d.attrs["lower"]), None if np.isnan(upper) else upper

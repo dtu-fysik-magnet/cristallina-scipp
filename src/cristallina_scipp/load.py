@@ -365,12 +365,12 @@ def _folder_cache(path):
 
 
 def _caches(cache):
-    """`cache` as a list of caches, each refreshed: a folder becomes a `ButlerCache` (a joblib cache, with a
+    """`cache` as a list of caches, each to look for new entries before its next lookup: a folder becomes a `ButlerCache` (a joblib cache, with a
     `cristallina` folder) or an `autoreduce.ReducedCache` (anything else)."""
     caches = [] if cache is None else list(cache) if isinstance(cache, (list, tuple)) else [cache]
     caches = [_folder_cache(Path(c)) if isinstance(c, (str, Path)) else c for c in caches]
     for c in caches:
-        getattr(c, "refresh", lambda: None)()
+        getattr(c, "expire", lambda: None)()
     return caches
 
 

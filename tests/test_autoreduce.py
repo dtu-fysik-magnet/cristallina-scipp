@@ -7,6 +7,7 @@ from sfdata import SFScanInfo
 import cristallina_scipp as cs
 from cristallina_scipp import autoreduce, channels, testing
 from cristallina_scipp.autoreduce import ReducedCache
+from cristallina_scipp.cache import ButlerCache
 
 WINDOWS = {"bragg": (1.5, None), "fluorescence": (1.5, 1.8)}
 KW = dict(cutoff=1.5, upper_cutoff=1.8, i0_cutoff=0.6)
@@ -59,9 +60,11 @@ def test_caches_are_tried_in_order(reduced, tmp_path):
     scan, folder = reduced
     butler(scan, tmp_path / "cachedir", cutoff=1.5, i0_cutoff=0.5)
     kw = {**KW, "upper_cutoff": None}
-    tiers = cs.reduce_scan(scan, channels.JF, channels.JF_I0, cache=[folder, tmp_path / "cachedir"], **kw)
+    second = ButlerCache(tmp_path / "cachedir")
+    tiers = cs.reduce_scan(scan, channels.JF, channels.JF_I0, cache=[folder, second], **kw)
     ours = cs.reduce_scan(scan, channels.JF, channels.JF_I0, cache=folder, **kw)
     assert sc.identical(tiers, ours)  # ours first: matched pulses where I0 missed one in step 10
+    assert not second._seen  # ours held every step: the butler's cache was never indexed
     butlers = cs.reduce_scan(scan, channels.JF, channels.JF_I0, cache=tmp_path / "cachedir", **kw)
     assert butlers.coords["from_cache"].values.all()
     differs = ~np.isclose(butlers.values, ours.values, rtol=1e-6).all(axis=(1, 2))
@@ -99,3 +102,26 @@ def test_a_catalogue_lists_its_caches_in_order(reduced, tmp_path):
     assert cat.cache == [folder, tmp_path / "cachedir"]
     series = cat.series("energy", n_edge=2, **KW)
     assert series["curves"]["45"].coords["from_cache"].values.all()
+
+
+def test_images_are_stored_sparse_or_dense_whichever_is_smaller(tmp_path):
+    with h5py.File(tmp_path / "x.h5", "w") as h5:
+        sparse, dense = np.zeros((40, 30)), np.arange(1, 1201.0).reshape(40, 30)
+        sparse[3, 4] = 7.0
+        for name, image in (("sparse", sparse), ("dense", dense)):
+            autoreduce._store(h5, name, image).attrs.update(lower=1.0, upper=np.nan)
+        assert isinstance(h5["sparse"], h5py.Group) and isinstance(h5["dense"], h5py.Dataset)
+        for name, image in (("sparse", sparse), ("dense", dense)):
+            g = h5.create_group(f"acq000{1 + (name == 'dense')}")
+            g.attrs.update(detector="d", i0="m")
+            h5.copy(name, g)
+            g["i0"], g["pulse_id"], g["pv_names"], g["pv_means"] = [[1.0]], [1], ["pv"], [0.0]
+            g["i0"].attrs["cutoffs"] = [0.6]
+        for n in ("sparse", "dense"):
+            del h5[n]
+    (tmp_path / "x.h5").rename(tmp_path / "run0001.h5")
+    cache = ReducedCache(tmp_path)
+    for acq, image in (("acq0001", sparse), ("acq0002", dense)):
+        files = [f"/p12345/raw/run0001/data/{acq}.d.h5"]
+        got = cache.step(files, "d", 1.0, None, "m", 0.6, (slice(2, 10), slice(1, 20)))[0]
+        assert np.array_equal(got, image[2:10, 1:20])
