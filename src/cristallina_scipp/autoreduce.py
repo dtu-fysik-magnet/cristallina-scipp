@@ -95,7 +95,8 @@ def reduce_run(scan_json, out_dir, windows=WINDOWS, detector=channels.JF, i0=cha
             group = h5.create_group(name)
             for w, image in result["sums"].items():
                 if image is not None:
-                    d = group.create_dataset(w, data=image.astype(np.float32), chunks=image.shape, compression="gzip",
+                    chunks = tuple(min(128, n) for n in image.shape)  # an ROI decodes only the chunks it covers
+                    d = group.create_dataset(w, data=image.astype(np.float32), chunks=chunks, compression="gzip",
                                              shuffle=True)
                     d.attrs.update(lower=windows[w][0], upper=np.nan if windows[w][1] is None else windows[w][1])
             group["i0"], group["pulse_id"] = result["i0"], result["pulse_id"]
@@ -111,7 +112,7 @@ class ReducedCache:
     [`run_readings`][cristallina_scipp.series.run_readings] as `cache`.
 
     Each run's file is read whole into memory the first time a step of it is asked for, and again only after the
-    file changed. Its steps are trusted to match their raw files, which `reduce_run` checked when it wrote them.
+    file changed; an image is decoded only when asked for, and only over the region asked for. Its steps are trusted to match their raw files, which `reduce_run` checked when it wrote them.
     """
 
     def __init__(self, folder):
@@ -135,8 +136,8 @@ class ReducedCache:
                 self._runs[run] = (mtime, _read_run(path))
             return self._runs[run][1].get(acq)
 
-    def step(self, files, detector, cutoff, upper_cutoff, i0=None, i0_cutoff=None):
-        """`(image, i0_sum, n_pulses)` of one step, or None if the folder doesn't hold it with these settings."""
+    def step(self, files, detector, cutoff, upper_cutoff, i0=None, i0_cutoff=None, region=(slice(None), slice(None))):
+        """`(image[region], i0_sum, n_pulses)` of one step, or None if the folder doesn't hold it with these settings."""
         s = self._step(files)
         if s is None or s["detector"] != detector or s["i0"] != i0:
             return None
@@ -144,7 +145,7 @@ class ReducedCache:
         rows = [r for c, r in zip(s["i0_cutoffs"], s["i0_sums"]) if c == i0_cutoff]
         if image is None or not rows:
             return None
-        return image.astype(np.float64), float(rows[0].sum()), len(s["pulse_id"])
+        return image[region].astype(np.float64), float(rows[0].sum()), len(s["pulse_id"])
 
     def pv_means(self, files):
         """`{pv: mean}` of one step's readings, or None if the folder doesn't hold the step."""
@@ -161,17 +162,18 @@ class ReducedCache:
 
 
 def _read_run(path):
-    """Every step of a run file, read whole into memory first: one network transfer instead of one per dataset."""
+    """Every step of a run file, read whole into memory first: one network transfer instead of one per dataset. The
+    images stay h5py datasets of the in-memory file, decoded when sliced."""
     def window(d):
         upper = float(d.attrs["upper"])
         return float(d.attrs["lower"]), None if np.isnan(upper) else upper
 
-    with h5py.File(io.BytesIO(path.read_bytes()), "r") as h5:
-        return {acq: {"detector": g.attrs["detector"], "i0": g.attrs["i0"], "pulse_id": g["pulse_id"][()],
-                      "sums": {window(d): d[()] for d in g.values() if "lower" in d.attrs},
-                      "i0_cutoffs": [float(c) for c in g["i0"].attrs["cutoffs"]], "i0_sums": g["i0"][()],
-                      "pv_means": dict(zip(g["pv_names"].asstr()[()], g["pv_means"][()].tolist()))}
-                for acq, g in h5.items()}
+    h5 = h5py.File(io.BytesIO(path.read_bytes()), "r")  # closed when the run is reloaded and this is collected
+    return {acq: {"detector": g.attrs["detector"], "i0": g.attrs["i0"], "pulse_id": g["pulse_id"][()],
+                  "sums": {window(d): d for d in g.values() if "lower" in d.attrs},
+                  "i0_cutoffs": [float(c) for c in g["i0"].attrs["cutoffs"]], "i0_sums": g["i0"][()],
+                  "pv_means": dict(zip(g["pv_names"].asstr()[()], g["pv_means"][()].tolist()))}
+            for acq, g in h5.items()}
 
 
 def _window(text):
