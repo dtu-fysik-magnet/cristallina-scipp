@@ -282,9 +282,8 @@ def reduce_scan(
     i0_image = False
 
     def cached(i):  # the first cache holding step i, its image cropped to the ROI; None if none does
-        hits = (c.step(scan.files[i], detector, cutoff, upper_cutoff, i0, i0_cutoff) for c in caches)
-        hit = next((h for h in hits if h is not None), None)
-        return None if hit is None else (hit[0][rows, cols], *hit[1:])
+        hits = (c.step(scan.files[i], detector, cutoff, upper_cutoff, i0, i0_cutoff, (rows, cols)) for c in caches)
+        return next((h for h in hits if h is not None), None)
 
     # ponytail: 4 threads (zlib and numpy release the GIL), about the cores one raw read decompresses on
     with ThreadPoolExecutor(4) as pool:
@@ -352,18 +351,26 @@ def _no_cache_hit(scan, caches, detector, cutoff, upper_cutoff, i0_cutoff):
             f"for {asked} with I0 above {i0_cutoff} keV; the cache holds {'; '.join(held) or 'nothing for this run'}")
 
 
-_BUTLER = {}  # folder -> ButlerCache, so a series indexes the cache once and then only its new entries
+_BUTLER = {}  # folder -> cache, so a series indexes a butler cache once and then only its new entries
+
+
+def _folder_cache(path):
+    from .autoreduce import ReducedCache
+    from .cache import ButlerCache
+
+    key = path.resolve()
+    if key not in _BUTLER:
+        _BUTLER[key] = ButlerCache(path) if (path / "cristallina").is_dir() else ReducedCache(path)
+    return _BUTLER[key]
 
 
 def _caches(cache):
-    """`cache` as a list of caches, each refreshed: a folder becomes a `ButlerCache`."""
-    from .cache import ButlerCache
-
+    """`cache` as a list of caches, each to look for new entries before its next lookup: a folder becomes a `ButlerCache` (a joblib cache, with a
+    `cristallina` folder) or an `autoreduce.ReducedCache` (anything else)."""
     caches = [] if cache is None else list(cache) if isinstance(cache, (list, tuple)) else [cache]
-    caches = [_BUTLER.setdefault(Path(c).resolve(), ButlerCache(c)) if isinstance(c, (str, Path)) else c
-              for c in caches]
+    caches = [_folder_cache(Path(c)) if isinstance(c, (str, Path)) else c for c in caches]
     for c in caches:
-        getattr(c, "refresh", lambda: None)()
+        getattr(c, "expire", lambda: None)()
     return caches
 
 

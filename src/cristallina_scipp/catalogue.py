@@ -63,6 +63,13 @@ SAMPLE_KEYS = {"lattice", "surface_normal", "alpha0", "ov0", "chi0", "offset", "
 LATTICE_KEYS = {"a", "b", "c", "alp", "bet", "gam"}
 
 
+def _cache_paths(folder, cache):
+    """A catalogue's `cache`: one folder or a list of them, tried in order, relative to the catalogue's folder."""
+    if cache is None:
+        return None
+    return folder / cache if isinstance(cache, str) else [folder / c for c in cache]
+
+
 def _files(path):
     if path.is_dir():
         files = sorted(path.glob("*.toml"))
@@ -171,7 +178,7 @@ class Catalogue:
     """
 
     raw: Path
-    cache: Path | None = None  # the butler's joblib cache, read by series where it matches (cache.ButlerCache)
+    cache: Path | list[Path] | None = None  # caches series read first, in order (cache.ButlerCache, autoreduce)
     rois: dict[str, ROI] = field(default_factory=dict)
     groups: dict[str, dict] = field(default_factory=dict)
     samples: dict[str, dict] = field(default_factory=dict)
@@ -225,7 +232,8 @@ class Catalogue:
                 raise ValueError(f"{where} and temperatures.{pvs[pv]} both name {spec!r}")
             pvs[pv] = name
         groups = doc["groups"]
-        cat = cls(raw=folder / doc.get("raw", "."), cache=folder / doc["cache"] if "cache" in doc else None, rois=rois, groups=groups, samples=doc["samples"],
+        cat = cls(raw=folder / doc.get("raw", "."), cache=_cache_paths(folder, doc.get("cache")), rois=rois,
+                  groups=groups, samples=doc["samples"],
                   temperatures=doc["temperatures"],
                   geometry_ranges=geometry,
                   path=path, sha256=_digest(files, not path.is_dir()), commit=_git_commit(folder))
