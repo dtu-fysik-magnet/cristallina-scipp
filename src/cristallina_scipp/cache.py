@@ -1,0 +1,108 @@
+"""Step sums already computed by the beamline's automatic processing, read instead of the raw frames.
+
+At Cristallina, minibutler runs `cristallina.analysis.calculate_JF_stacks` on every new run, and joblib caches its
+per-step results under `<pgroup>/work/cachedir`:
+
+    cachedir/cristallina/analysis/perform_image_stack_sum/<hash>/{metadata.json, output.pkl}
+        one step's whole-detector sum, after per-pulse energy cutoffs
+    cachedir/cristallina/analysis/perform_image_roi_crop/<hash>/{metadata.json, output.pkl}
+        one step's I0 detector images, one per pulse, below `lower_cutoff` set to 0
+
+`ButlerCache` only reads these files; it never writes or deletes anything there (joblib's own machinery would clear
+the cache when it sees a different version of the function, so it is not used). `metadata.json` records each call's
+arguments, which identify the step (its files) and the cutoffs.
+
+A cached step stands in for the raw files only when it matches exactly: the same detector and energy window, no ROI
+or pulse subset, and I0 crops cut at or below the I0 cutoff asked for. Two differences from a raw read remain:
+
+- The cache sums every pulse, whatever `max_pulses` asks for.
+- `calculate_JF_stacks` drops missing pulses in the detector and in I0 separately, so in a step where one of them
+  missed a pulse the other recorded, the two sums are over slightly different pulses. `reduce_scan` reads raw files
+  over the same pulses in both.
+"""
+
+import ast
+import json
+import re
+from pathlib import Path
+
+import numpy as np
+
+_STEP = re.compile(r"(p\d{5})/(?:raw/)?(run\d{4})/data/(acq\d{4})\.")  # either mount: /sf/.../pXXXXX/raw/runNNNN or
+# /gpfs/.../cristallina/pXXXXX/runNNNN
+
+
+def step_key(files):
+    """`(pgroup, run, acq)` of a step's files, or None if their paths don't show it."""
+    for f in files:
+        if m := _STEP.search(str(f)):
+            return m.groups()
+    return None
+
+
+def _value(text):
+    """A joblib metadata argument (its repr) as a Python value; `inf` and other non-literals as strings."""
+    try:
+        return ast.literal_eval(text)
+    except (ValueError, SyntaxError):
+        return {"inf": np.inf}.get(text, text)
+
+
+class ButlerCache:
+    """The joblib cache of `cristallina.analysis` under `cachedir`, e.g. `/sf/cristallina/data/<pgroup>/work/cachedir`.
+
+    Give it to [`reduce_scan`][cristallina_scipp.reduce_scan] as `cache`. Its index of the cache is updated with new
+    entries each time `reduce_scan` starts, so steps the butler has finished since are used.
+    """
+
+    def __init__(self, cachedir):
+        import joblib  # installed with cristallina; only needed here
+
+        self._load = joblib.load
+        self.path = Path(cachedir) / "cristallina" / "analysis"
+        self._seen = set()
+        self._sums = {}  # (step, detector, lower, upper) -> output.pkl
+        self._crops = {}  # (step, detector) -> [(lower, output.pkl)]
+
+    def __repr__(self):
+        return f"ButlerCache({str(self.path.parents[1])!r})"
+
+    def refresh(self):
+        """Index entries added since the last call."""
+        for func in ("perform_image_stack_sum", "perform_image_roi_crop"):
+            folder = self.path / func
+            for entry in folder.iterdir() if folder.is_dir() else ():
+                if entry in self._seen or not (entry / "metadata.json").is_file():
+                    continue  # joblib writes metadata.json after output.pkl: without it, the entry is incomplete
+                self._seen.add(entry)
+                meta = json.loads((entry / "metadata.json").read_text())
+                args = {k: _value(v) for k, v in meta["input_args"].items()}
+                if (key := step_key(args.get("filesets") or ())) is None or args.get("preview"):
+                    continue
+                if args.get("roi") is not None or args.get("pid_subset") is not None:
+                    continue
+                if args.get("alignment_channels") is not None:
+                    continue
+                if func == "perform_image_stack_sum":
+                    window = (args.get("lower_cutoff_threshold"), args.get("upper_cutoff_threshold"))
+                    self._sums.setdefault((key, args.get("channel"), *window), entry / "output.pkl")
+                elif args.get("upper_cutoff", np.inf) == np.inf:
+                    lower = args.get("lower_cutoff")
+                    self._crops.setdefault((key, args.get("channel")), []).append((lower, entry / "output.pkl"))
+
+    def step(self, files, detector, cutoff, upper_cutoff, i0=None, i0_cutoff=None):
+        """`(image, i0_sum, n_pulses)` of one step from the cache, or None if the cache doesn't hold it.
+
+        `image` is the whole detector and `n_pulses` the number of I0 pulses. Only an image `i0` is cached, and the
+        number of pulses comes from it, so without one the step is read from the raw files.
+        """
+        key = step_key(files)
+        found = self._sums.get((key, detector, cutoff, upper_cutoff))
+        crops = [path for lower, path in self._crops.get((key, i0), ())
+                 if lower is None or (i0_cutoff is not None and lower <= i0_cutoff)]
+        if found is None or not crops:
+            return None
+        images = np.asarray(self._load(crops[0]))
+        if i0_cutoff is not None:
+            images = np.where(images < i0_cutoff, 0, images)
+        return np.asarray(self._load(found), dtype=np.float64), float(images.sum(dtype=np.float64)), len(images)

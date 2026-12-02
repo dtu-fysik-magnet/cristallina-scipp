@@ -212,6 +212,7 @@ def reduce_scan(
     i0_unit=None,
     batch_size=100,
     max_pulses=None,
+    cache=None,
 ) -> sc.DataArray:
     """Pulse-summed detector image per scan step, dims `(step, y, x)`.
 
@@ -248,6 +249,13 @@ def reduce_scan(
             so an ROI does not make reading faster, but this does: e.g. 5 of
             100 pulses for a quick look while setting up. `n_pulses` records
             how many were used.
+        cache: Step sums computed already, read instead of the raw frames where
+            they match: a [`ButlerCache`][cristallina_scipp.cache.ButlerCache], the
+            folder of one (e.g. `/sf/cristallina/data/<pgroup>/work/cachedir`), or
+            a list of caches, tried in order. Anything with
+            `step(files, detector, cutoff, upper_cutoff, i0, i0_cutoff)` works. A
+            cached step uses all of its pulses, whatever `max_pulses`; the
+            `from_cache` coord says which steps came from a cache.
 
     A step with no pulse in both the detector and `i0` (the beam dropped) is
     kept, with NaN image and I0 and `n_pulses` 0, and a warning; series
@@ -268,9 +276,21 @@ def reduce_scan(
 
     rows, cols = (roi.rows, roi.cols) if roi is not None else (slice(None), slice(None))
     names = (detector,) if i0 is None else (detector, i0)
-    images, i0_sums, n_pulses = [], [], []
+    caches = _caches(cache)
+    images, i0_sums, n_pulses, from_cache = [], [], [], []
     i0_image = False
     for i in range(len(scan)):
+        files = scan.files[i] if caches and getattr(scan, "files", None) else ()
+        hits = (c.step(files, detector, cutoff, upper_cutoff, i0, i0_cutoff) for c in caches)
+        hit = next((h for h in hits if h is not None), None)
+        from_cache.append(hit is not None)
+        if hit is not None:
+            image, i0_sum, n = hit
+            images.append(image[rows, cols])
+            i0_sums.append(i0_sum)
+            n_pulses.append(n)
+            i0_image = True  # only image I0s are cached
+            continue
         with _open(scan, i, names) as data:
             sub = data[names]
             sub.drop_missing(show_stats=False)
@@ -301,6 +321,7 @@ def reduce_scan(
     coords = {
         "readback": sc.array(dims=["step"], values=readbacks, unit=readback_unit),
         "n_pulses": sc.array(dims=["step"], values=n_pulses, unit=None),
+        "from_cache": sc.array(dims=["step"], values=from_cache),
         "y": sc.arange("y", y0, y0 + ny, unit=None),
         "x": sc.arange("x", x0, x0 + nx, unit=None),
         "scanned": sc.scalar((params.get("name") or [""])[0]),
@@ -311,6 +332,21 @@ def reduce_scan(
         coords["i0"] = sc.array(dims=["step"], values=i0_sums, unit=i0_unit)
     da = sc.DataArray(sc.array(dims=["step", "y", "x"], values=values, unit="keV"), coords=coords)
     return da if photon_energy is None else to_photons(da, photon_energy)
+
+
+_BUTLER = {}  # folder -> ButlerCache, so a series indexes the cache once and then only its new entries
+
+
+def _caches(cache):
+    """`cache` as a list of caches, each refreshed: a folder becomes a `ButlerCache`."""
+    from .cache import ButlerCache
+
+    caches = [] if cache is None else list(cache) if isinstance(cache, (list, tuple)) else [cache]
+    caches = [_BUTLER.setdefault(Path(c).resolve(), ButlerCache(c)) if isinstance(c, (str, Path)) else c
+              for c in caches]
+    for c in caches:
+        getattr(c, "refresh", lambda: None)()
+    return caches
 
 
 def to_photons(da, photon_energy) -> sc.DataArray:

@@ -55,7 +55,7 @@ from .load import ROI
 from . import channels
 from .series import reserved, scan_state
 
-SECTIONS = {"raw", "rois", "geometry", "groups", "samples", "temperatures"}
+SECTIONS = {"raw", "cache", "rois", "geometry", "groups", "samples", "temperatures"}
 GEOMETRY_KEYS = {"x0", "y0", "d0", "z0", "stt0"}  # required in each [[geometry]] entry, besides runs
 GEOMETRY_OPTIONAL = {"pixel_size"}
 SAMPLE_KEYS = {"lattice", "surface_normal", "alpha0", "ov0", "chi0", "offset", "field_angle_zero", "field_angle_90",
@@ -83,10 +83,11 @@ def _merge(files):
         unknown = set(part) - SECTIONS
         if unknown:
             raise ValueError(f"{f.name}: unknown section(s) {sorted(unknown)}; expected {sorted(SECTIONS)}")
-        if "raw" in part:
-            if "raw" in doc and doc["raw"] != part["raw"]:
-                raise ValueError(f"{f.name}: raw = {part['raw']!r}, but {origin['raw']} says {doc['raw']!r}")
-            doc["raw"], origin["raw"] = part["raw"], f.name
+        for key in ("raw", "cache"):
+            if key in part:
+                if key in doc and doc[key] != part[key]:
+                    raise ValueError(f"{f.name}: {key} = {part[key]!r}, but {origin[key]} says {doc[key]!r}")
+                doc[key], origin[key] = part[key], f.name
         for section in ("rois", "groups", "samples", "temperatures"):
             for name, value in part.get(section, {}).items():
                 if name in doc[section]:
@@ -170,6 +171,7 @@ class Catalogue:
     """
 
     raw: Path
+    cache: Path | None = None  # the butler's joblib cache, read by series where it matches (cache.ButlerCache)
     rois: dict[str, ROI] = field(default_factory=dict)
     groups: dict[str, dict] = field(default_factory=dict)
     samples: dict[str, dict] = field(default_factory=dict)
@@ -223,7 +225,7 @@ class Catalogue:
                 raise ValueError(f"{where} and temperatures.{pvs[pv]} both name {spec!r}")
             pvs[pv] = name
         groups = doc["groups"]
-        cat = cls(raw=folder / doc.get("raw", "."), rois=rois, groups=groups, samples=doc["samples"],
+        cat = cls(raw=folder / doc.get("raw", "."), cache=folder / doc["cache"] if "cache" in doc else None, rois=rois, groups=groups, samples=doc["samples"],
                   temperatures=doc["temperatures"],
                   geometry_ranges=geometry,
                   path=path, sha256=_digest(files, not path.is_dir()), commit=_git_commit(folder))
@@ -325,6 +327,7 @@ class Catalogue:
 
         groups, scans, rois, labels = self._collect(groups)
         kwargs.setdefault("temperatures", self.temperatures)
+        kwargs.setdefault("cache", self.cache)
         out = run_series(scans, detector or channels.JF, channels.JF_I0 if i0 is None else i0,
                          roi=rois, labels=labels, **kwargs)
         return self._field_angles(self._provenance(out, groups))
@@ -458,6 +461,7 @@ class Catalogue:
         groups, scans, rois, labels = self._collect(groups)
         to_q = None if reflection is None else (lambda run, stack: self.to_q(run, stack, reflection, toward))
         kwargs.setdefault("temperatures", self.temperatures)
+        kwargs.setdefault("cache", self.cache)
         out = split_series(scans, detector or channels.JF, channels.JF_I0 if i0 is None else i0, roi=rois,
                            labels=labels, axis=axis, to_q=to_q, bins=bins, shape=shape, **kwargs)
         if reflection is not None:

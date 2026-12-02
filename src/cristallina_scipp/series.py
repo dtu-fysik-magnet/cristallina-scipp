@@ -422,7 +422,8 @@ def _names(temperatures):
 
 def _settings(**settings):
     """Arguments as storable values (None as "none", keV arguments with their unit), plus version and time."""
-    settings = {k: "none" if v is None else (str(v) if isinstance(v, sc.Unit) else v) for k, v in settings.items()}
+    settings = {k: "none" if v is None else (str(v) if isinstance(v, sc.Unit) or k == "cache" else v)
+                for k, v in settings.items()}
     settings |= {k: sc.scalar(float(v), unit="keV") for k, v in settings.items() if k in _KEV and v != "none"}
     settings |= {"cristallina_scipp": _version(), "created": datetime.now(timezone.utc).isoformat(timespec="seconds")}
     return sc.DataGroup(settings)

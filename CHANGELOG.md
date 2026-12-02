@@ -16,6 +16,12 @@ in an existing notebook or catalogue.
   ROI does not speed up reading: the Jungfrau files store one compressed frame per chunk, so every pulse read fetches
   the whole 1.5M frame. For a quick look while setting up, 5 of 100 pulses are often enough.
 
+- `reduce_scan(..., cache=...)` takes each step's sums from the butler's joblib cache
+  (`<pgroup>/work/cachedir`, written by `cristallina.analysis.calculate_JF_stacks`) where its detector, cutoffs and
+  I0 cutoff match, and reads the raw files for the other steps. A catalogue's `cache` key sets it for every series.
+  The `from_cache` coord says which steps came from the cache; those use all of the step's pulses, and their detector
+  and I0 sums may differ by a dropped pulse. The cache is only read.
+
 ### Changed
 
 - `reduce_scan` reads a converted Jungfrau file's ROI straight from its `data/<detector>/data` dataset and converts
