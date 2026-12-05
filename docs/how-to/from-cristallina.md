@@ -21,6 +21,24 @@
 | `collapsed_axis_plot` | `pp.plot(crop(stack, roi).sum("y"))` (readback against x or 2θ) |
 | `RSM` + `RSM_interpolate` | [`pixel_hkl`][cristallina_scipp.rsm.pixel_hkl] + [`histogram`][cristallina_scipp.rsm.histogram] |
 
+### The beamline's notebook functions
+
+The analysis notebooks of a beamtime share plotting and fitting helpers (`peak_vs_energy`, `elastic_plot_run`,
+`waterfall_vs`, ...). With a catalogue:
+
+| Notebook function | cristallina-scipp |
+|---|---|
+| `peak_vs_energy`, `peak_vs_field`, `peak_vs`, `integrated_vs_param`, `compare_integrated_vs_energy` | `series = cat.series(groups)`; `pp.plot(series["summary"]["integral"])`, or any of `center`, `fwhm`, `height` |
+| `..., n_peaks=2` | `cat.series(groups, n_peaks=2)`: `center_p0`, `center_p1`, ... with `p0` at the lowest readback |
+| `elastic_plot_run`, `plot_runs_vs_energy`, `plot_runs_vs_field`, `plot_runs_vs` | [`plot_curves(series, "mono_energy")`][cristallina_scipp.plot.plot_curves], coloured by any run value |
+| `waterfall_vs_energy`, `waterfall_vs` | `plot_curves(series, "mono_energy", offset=0.5)` |
+| `RUN_OVERRIDES[run] = dict(exclude_steps=[...])` | the catalogue's [`[exclude_steps]`](catalogue.md#what-goes-in-it) |
+| `frame_viewer`, `slice_2d`, `roi_slices_vs_energy` | `pp.slicer(stack, keep=["y", "x"])`; `pp.plot(crop(stack, roi).sum("y"))` |
+| `integrated_3d`, `stacked_vs`, `runs_overview` | the summary against two of its coordinates; `cat.overview()` |
+| `get_scan_energy`, `get_scan_field`, `get_scan_temp`, `plot_pv_vs_scan` | the series' coordinates and `series["readings"]`; [`run_readings`][cristallina_scipp.series.run_readings] |
+| `data_cache`, `load_stacks` | the catalogue's [caches](fast-series.md) |
+| `sample_bounds` | [find the sample](sample-search.md) |
+
 Kept as they are: `calculate_image_histograms` (choosing the energy window), `cristallina.rsm`'s geometry and
 the pgroup module, which stays the beamline's: its ROIs and cutoffs are translated into the catalogue, not imported
 by series. `cristallina.utils.ROI` and the channel names used here are copied as

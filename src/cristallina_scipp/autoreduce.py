@@ -45,7 +45,7 @@ from sfdata import SFScanInfo
 from . import channels
 from .cache import step_key
 from .load import _frames, _open
-from .series import _pv_means, _pv_names, _reading_pvs, _version
+from .series import _first_pv_step, _pv_means, _pv_names, _reading_pvs, _version
 
 # ponytail: the March 2026 experiment's settings; a job takes the beamline's from its arguments.
 WINDOWS = {"bragg": (7.0, None), "fluorescence": (5.5, 6.8)}  # keV, (lower, upper or None)
@@ -77,8 +77,10 @@ def reduce_step(data, windows=WINDOWS, detector=channels.JF, i0=channels.JF_I0, 
 
 
 def _sources(files):
-    """The step's raw files with size and modification time, as stored in a step's attrs."""
-    return json.dumps({Path(f).name: [os.stat(f).st_size, os.stat(f).st_mtime] for f in sorted(files)})
+    """The step's raw files on disk with size and modification time, as stored in a step's attrs (a missing file
+    is left out, so the step is reduced again if it turns up)."""
+    return json.dumps({Path(f).name: [os.stat(f).st_size, os.stat(f).st_mtime] for f in sorted(files)
+                       if os.path.exists(f)})
 
 
 def reduce_run(scan_json, out_dir, windows=WINDOWS, detector=channels.JF, i0=channels.JF_I0, i0_cutoffs=I0_CUTOFFS):
@@ -89,7 +91,7 @@ def reduce_run(scan_json, out_dir, windows=WINDOWS, detector=channels.JF, i0=cha
     out.parent.mkdir(parents=True, exist_ok=True)
     settings = {"windows": json.dumps(windows), "i0_cutoffs": json.dumps(list(i0_cutoffs)), "detector": detector,
                 "i0": i0}
-    pvs = [pv for pv, _ in _reading_pvs(_pv_names(scan.files[0])).values()]
+    pvs = [pv for pv, _ in _reading_pvs(_pv_names(_first_pv_step(scan.files))).values()]
     with h5py.File(out, "a") as h5:
         for i, files in enumerate(scan.files):
             name, sources = step_key(files)[2], _sources(files)
