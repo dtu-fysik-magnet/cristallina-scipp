@@ -214,6 +214,7 @@ def reduce_scan(
     batch_size=100,
     max_pulses=None,
     cache=None,
+    steps=None,
 ) -> sc.DataArray:
     """Pulse-summed detector image per scan step, dims `(step, y, x)`.
 
@@ -250,6 +251,8 @@ def reduce_scan(
             so an ROI does not make reading faster, but this does: e.g. 5 of
             100 pulses for a quick look while setting up. `n_pulses` records
             how many were used.
+        steps: Step indices to reduce, in order (default: all). The other steps' files are not opened, so a step
+            whose files are missing or broken can be left out.
         cache: Step sums computed already, read instead of the raw frames where
             they match: a [`ButlerCache`][cristallina_scipp.cache.ButlerCache], the
             folder of one (e.g. `/sf/cristallina/data/<pgroup>/work/cachedir`), or
@@ -272,6 +275,8 @@ def reduce_scan(
     readbacks = np.asarray(scan.readbacks if readbacks is None else readbacks, dtype=float)
     if readbacks.ndim == 2:  # multi-adjustable scans: take the first adjustable
         readbacks = readbacks[:, 0]
+    steps = list(range(len(scan))) if steps is None else list(steps)  # the others' files are never opened
+    readbacks = readbacks[steps]
     if readback_unit is None:
         readback_unit = _unit((params.get("units") or [None])[0])
 
@@ -287,9 +292,9 @@ def reduce_scan(
 
     # ponytail: 4 threads (zlib and numpy release the GIL), about the cores one raw read decompresses on
     with ThreadPoolExecutor(4) as pool:
-        found = list(pool.map(cached, range(len(scan)))) if caches and getattr(scan, "files", None) else []
-    for i in range(len(scan)):
-        hit = found[i] if found else None
+        found = list(pool.map(cached, steps)) if caches and getattr(scan, "files", None) else []
+    for n, i in enumerate(steps):
+        hit = found[n] if found else None
         from_cache.append(hit is not None)
         if hit is not None:
             image, i0_sum, n = hit

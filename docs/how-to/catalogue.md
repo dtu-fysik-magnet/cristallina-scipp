@@ -40,7 +40,11 @@ Only what the data files do not record:
     ```
 
     The run's curve, its measures and its readings all leave those steps out, and the series' `settings` list
-    them.
+    them. A left-out step's files are never opened, so it may be missing from disk.
+
+    A step whose PV file (`acqNNNN.PVDATA.h5`) alone is missing needn't be left out: its image, I0 and readback
+    (from `scan.json`) are still there. Its readings (energy, field, transmission, temperatures) are NaN, with a
+    warning, and the run's mean readings come from its other steps.
 
 - **`[rois]`**: named ROIs, `{ left, right, bottom, top }` in pixels (rows `bottom:top`, columns `left:right`, as
   [`ROI`][cristallina_scipp.ROI]).

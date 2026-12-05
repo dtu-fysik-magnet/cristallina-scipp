@@ -84,7 +84,8 @@ def run_readings(scan, temperatures=None, steps=None, cache=None) -> dict[str, s
     def cached(i):
         return next((m for c in caches if (m := c.pv_means(scan.files[i])) is not None), None)
 
-    pvs = _reading_pvs(set(cached(indices[0]) or ()) or _pv_names(scan.files[0]), temperatures)
+    pvs = _reading_pvs(set(cached(indices[0]) or ()) or _pv_names(_first_pv_step(scan.files[i] for i in indices)),
+                       temperatures)
     wanted = [pv for pv, _ in pvs.values()]
 
     def means(i):  # from a cache holding every reading asked for, else from the step's files
@@ -93,7 +94,11 @@ def run_readings(scan, temperatures=None, steps=None, cache=None) -> dict[str, s
 
     with ThreadPoolExecutor(16) as pool:  # each step's files wait on the network; see _open_h5
         steps_means = list(pool.map(means, indices))
-    values = [[_mean(means, pv, warn=n == 0) for pv, _ in pvs.values()] for n, means in enumerate(steps_means)]
+    if lost := [i for i, m in zip(indices, steps_means) if not m]:
+        warnings.warn(f"{getattr(scan, 'fname', 'scan')} steps {lost}: no PV file on disk; their readings are NaN",
+                      stacklevel=2)
+    first = next((n for n, m in enumerate(steps_means) if m), 0)
+    values = [[_mean(means, pv, warn=n == first) for pv, _ in pvs.values()] for n, means in enumerate(steps_means)]
     out = {name: sc.array(dims=["step"], values=row, unit=unit)
            for (name, (_, unit)), row in zip(pvs.items(), np.transpose(values))}
     b = [out.pop(f"field_{axis}") for axis in "xyz"]
@@ -118,8 +123,9 @@ def _reading_pvs(names, temperatures=None):
 
 
 def _pv_files(files):
-    """A step's files but the Jungfrau ones (".JF" in the name, as sfdata tells them apart) and those sfdata ignores."""
-    return [f for f in files if ".JF" not in f and "PVCHANNELS" not in f]
+    """A step's files but the Jungfrau ones (".JF" in the name, as sfdata tells them apart), those sfdata ignores, and
+    those missing from disk (a lost PVDATA file: the step's readings are then NaN)."""
+    return [f for f in files if ".JF" not in f and "PVCHANNELS" not in f and os.path.exists(f)]
 
 
 _IN_MEMORY = 32e6  # bytes: PV files up to this size are copied into memory before h5py opens them
@@ -134,6 +140,11 @@ def _open_h5(fn):
     if os.path.getsize(fn) <= _IN_MEMORY:
         return h5py.File(io.BytesIO(Path(fn).read_bytes()), "r")
     return h5py.File(fn, "r")
+
+
+def _first_pv_step(steps_files):
+    """The files of the first step with a PV file on disk (none: an empty list)."""
+    return next((files for files in steps_files if _pv_files(files)), [])
 
 
 def _pv_names(files):
@@ -389,18 +400,17 @@ def run_series(scans, detector, i0=None, roi=None, *, labels=None, n_edge=3, sha
 def _reduce(scan, run, detector, i0, roi, reduce_kwargs, exclude=None):
     """`(reduce_scan without the steps in exclude, the step indices kept or None for all)`, or `(None, None)` with a
     warning for a run without beam, which a series leaves out."""
+    steps = None
+    if exclude:
+        n = len(scan)
+        if bad := sorted(s for s in exclude if not 0 <= s < n):
+            raise ValueError(f"run {run}: exclude_steps {bad} are not among its steps 0-{n - 1}")
+        steps = [s for s in range(n) if s not in set(exclude)]
     try:
-        stack = reduce_scan(scan, detector, i0, roi=roi, **reduce_kwargs)
+        return reduce_scan(scan, detector, i0, roi=roi, steps=steps, **reduce_kwargs), steps
     except NoBeam as err:
         warnings.warn(f"run {run} left out: {err}", stacklevel=3)
         return None, None
-    if not exclude:
-        return stack, None
-    n = stack.sizes["step"]
-    if bad := sorted(s for s in exclude if not 0 <= s < n):
-        raise ValueError(f"run {run}: exclude_steps {bad} are not among its steps 0-{n - 1}")
-    steps = [s for s in range(n) if s not in set(exclude)]
-    return stack[sc.array(dims=["step"], values=[s in steps for s in range(n)])], steps
 
 
 def _excluded(exclude_steps, runs):

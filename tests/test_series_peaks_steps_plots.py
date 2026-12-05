@@ -57,6 +57,23 @@ def test_steps_left_out_by_the_catalogue(experiment, tmp_path):
         cat.series("field 0deg", exclude_steps={70: [999]}, **KW)
 
 
+
+def test_a_step_with_files_missing_from_disk(tmp_path):
+    path = testing.example_experiment(tmp_path)
+    data = tmp_path / "raw" / "run0070" / "data"
+    (data / "acq0001.SIMDATA.h5").unlink()  # step 0's PV file lost: its readings are NaN, its image is kept
+    cat = cs.Catalogue.load(path)
+    with pytest.warns(UserWarning, match=r"steps \[0\]: no PV file on disk"):
+        lost = cat.series("field 0deg", **KW)
+    curve = lost["curves"]["70"]
+    assert np.isnan(curve.coords["mono_energy"].values[0]) and not np.isnan(curve.coords["mono_energy"].values[1:]).any()
+    assert not np.isnan(curve.values).any()
+    assert not np.isnan(lost["summary"].coords["mono_energy"].values).any()  # run means skip the NaN step
+    for f in data.glob("acq0001.*"):  # every file of the step gone: leave it out, and it is never opened
+        f.unlink()
+    out = cat.series("field 0deg", exclude_steps={70: [0]}, **KW)
+    assert out["curves"]["70"].sizes["step"] == curve.sizes["step"] - 1
+
 @pytest.mark.parametrize("entry, error", [('"70" = [-1]', "list of step numbers"),
                                           ('"70" = [1]\n"69-70" = [2]', "run 70 is also in another")])
 def test_bad_exclude_steps_fail_on_load(experiment, tmp_path, entry, error):
