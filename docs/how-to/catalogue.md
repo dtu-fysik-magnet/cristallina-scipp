@@ -86,6 +86,10 @@ scan = cat.scan(470)             # SFScanInfo
 series = cat.series("energy 0T", cutoff=7.0, i0_cutoff=2.5, photon_energy=7.511)
 ```
 
+In Jupyter or IPython, Tab completes the names: group names in `cat.series("en<TAB>` (and in `split_series`,
+`runs`, `labels` and `overview`, also inside a list of groups), and ROI and group names in `cat.rois["<TAB>` and
+`cat.groups["<TAB>`.
+
 ## Keep it up to date
 
 [`cat.overview()`][cristallina_scipp.catalogue.Catalogue.overview] lists every run in `raw` with what it scanned, its
