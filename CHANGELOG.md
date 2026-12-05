@@ -9,6 +9,13 @@ in an existing notebook or catalogue.
 
 ## [Unreleased]
 
+### Added
+
+- A catalogue's optional `[reduce]` table sets the experiment's `cutoff`, `upper_cutoff`, `i0_cutoff`,
+  `photon_energy` and `max_pulses` once: every `cat.series` and `cat.split_series` uses them unless the call gives its
+  own. Unknown keys, values that aren't numbers, and a key set in two files are errors on load. Catalogues using it
+  need this version; older ones refuse the unknown section.
+
 ## [0.3.0] - 2026-12-02
 
 ### Added
