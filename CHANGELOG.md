@@ -15,6 +15,13 @@ in an existing notebook or catalogue.
   `photon_energy` and `max_pulses` once: every `cat.series` and `cat.split_series` uses them unless the call gives its
   own. Unknown keys, values that aren't numbers, and a key set in two files are errors on load. Catalogues using it
   need this version; older ones refuse the unknown section.
+- `run_series(..., n_peaks=2)` (and `cat.series`) fits several peaks to each run's curve: `center_p0`,
+  `fwhm_p0`, ..., `center_p1`, ..., `p0` the peak at the lowest readback, each checked as the single peak is. With
+  the default `n_peaks=1` the names are unchanged.
+- A catalogue's `[exclude_steps]` table, or `exclude_steps={run: [steps]}` given to `run_series` and `split_series`,
+  leaves steps out of a run's curve, measures and readings; `settings["exclude_steps"]` lists them.
+- `plot_curves(series, color_by=..., offset=...)`: every run's curve, coloured by a run value with a colour bar, and
+  stacked as a waterfall with `offset`.
 - Tab completion of group names in Jupyter and IPython: `cat.series("en<TAB>`, also in `split_series`, `runs`,
   `labels` and `overview` and inside a list of groups. It is registered when `cristallina_scipp` is imported in an
   IPython session. ROI and group names already complete in `cat.rois["<TAB>` and `cat.groups["<TAB>`.

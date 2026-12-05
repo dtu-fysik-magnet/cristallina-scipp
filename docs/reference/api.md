@@ -34,6 +34,13 @@
       members: [catalogue_toml]
       show_root_heading: false
 
+## Plots
+
+::: cristallina_scipp.plot
+    options:
+      members: [plot_curves]
+      show_root_heading: false
+
 ## Run series
 
 ::: cristallina_scipp.series

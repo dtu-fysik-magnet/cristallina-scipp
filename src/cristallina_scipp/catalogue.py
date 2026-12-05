@@ -55,7 +55,7 @@ from .load import ROI
 from . import channels
 from .series import reserved, scan_state
 
-SECTIONS = {"raw", "cache", "reduce", "rois", "geometry", "groups", "samples", "temperatures"}
+SECTIONS = {"raw", "cache", "reduce", "exclude_steps", "rois", "geometry", "groups", "samples", "temperatures"}
 REDUCE_KEYS = {"cutoff", "upper_cutoff", "i0_cutoff", "photon_energy", "max_pulses"}  # defaults for every series
 GEOMETRY_KEYS = {"x0", "y0", "d0", "z0", "stt0"}  # required in each [[geometry]] entry, besides runs
 GEOMETRY_OPTIONAL = {"pixel_size"}
@@ -82,7 +82,8 @@ def _files(path):
 
 def _merge(files):
     """One document from several catalogue files; a name defined twice, or an unknown section, is an error."""
-    doc, origin = {"reduce": {}, "rois": {}, "groups": {}, "samples": {}, "temperatures": {}, "geometry": []}, {}
+    doc, origin = {"reduce": {}, "exclude_steps": {}, "rois": {}, "groups": {}, "samples": {}, "temperatures": {},
+                   "geometry": []}, {}
     for f in files:
         try:
             part = tomllib.loads(f.read_text())
@@ -96,10 +97,10 @@ def _merge(files):
                 if key in doc and doc[key] != part[key]:
                     raise ValueError(f"{f.name}: {key} = {part[key]!r}, but {origin[key]} says {doc[key]!r}")
                 doc[key], origin[key] = part[key], f.name
-        for section in ("reduce", "rois", "groups", "samples", "temperatures"):
+        for section in ("reduce", "exclude_steps", "rois", "groups", "samples", "temperatures"):
             for name, value in part.get(section, {}).items():
                 if name in doc[section]:
-                    what = f"reduce.{name}" if section == "reduce" else f"{section[:-1]} {name!r}"
+                    what = f"{section}.{name}" if section in ("reduce", "exclude_steps") else f"{section[:-1]} {name!r}"
                     raise ValueError(f"{f.name}: {what} is also defined in {origin[section, name]}")
                 if section == "temperatures" and not isinstance(value, str):
                     raise ValueError(f"{f.name}: temperatures.{name} = {value!r}; give a LakeShore channel or a PV name")
@@ -182,6 +183,7 @@ class Catalogue:
     raw: Path
     cache: Path | list[Path] | None = None  # caches series read first, in order (cache.ButlerCache, autoreduce)
     reduce: dict = field(default_factory=dict)  # default cutoffs etc. of every series; a call's own keywords win
+    exclude_steps: dict[int, list[int]] = field(default_factory=dict)  # run -> steps every series leaves out
     rois: dict[str, ROI] = field(default_factory=dict)
     groups: dict[str, dict] = field(default_factory=dict)
     samples: dict[str, dict] = field(default_factory=dict)
@@ -231,6 +233,16 @@ class Catalogue:
                 if isinstance(value, bool) or not isinstance(value, (int, float)):
                     raise ValueError(f"{origin['reduce', name]}: reduce.{name} = {value!r}; give a number (keV, or "
                                      "pulses for max_pulses); leave a key out for none")
+        exclude = {}
+        for spec, steps in doc["exclude_steps"].items():
+            where = f"{origin['exclude_steps', spec]}: exclude_steps.{spec}"
+            if not isinstance(steps, list) or not all(isinstance(i, int) and not isinstance(i, bool) and i >= 0
+                                                      for i in steps):
+                raise ValueError(f"{where} = {steps!r}; give a list of step numbers, counting from 0")
+            for run in parse_runs(spec):
+                if run in exclude:
+                    raise ValueError(f"{where}: run {run} is also in another exclude_steps entry")
+                exclude[run] = sorted(set(steps))
         pvs = {}
         for name, spec in doc["temperatures"].items():  # each becomes temperature_<name> on every series
             where = f"{origin['temperatures', name]}: temperatures.{name}"
@@ -242,7 +254,7 @@ class Catalogue:
             pvs[pv] = name
         groups = doc["groups"]
         cat = cls(raw=folder / doc.get("raw", "."), cache=_cache_paths(folder, doc.get("cache")), reduce=doc["reduce"],
-                  rois=rois,
+                  exclude_steps=exclude, rois=rois,
                   groups=groups, samples=doc["samples"],
                   temperatures=doc["temperatures"],
                   geometry_ranges=geometry,
@@ -345,7 +357,8 @@ class Catalogue:
         from .series import run_series
 
         groups, scans, rois, labels = self._collect(groups)
-        kwargs = {**self.reduce, "temperatures": self.temperatures, "cache": self.cache, **kwargs}
+        kwargs = {**self.reduce, "temperatures": self.temperatures, "cache": self.cache,
+                  "exclude_steps": self.exclude_steps, **kwargs}
         out = run_series(scans, detector or channels.JF, channels.JF_I0 if i0 is None else i0,
                          roi=rois, labels=labels, **kwargs)
         return self._field_angles(self._provenance(out, groups))
@@ -478,7 +491,8 @@ class Catalogue:
 
         groups, scans, rois, labels = self._collect(groups)
         to_q = None if reflection is None else (lambda run, stack: self.to_q(run, stack, reflection, toward))
-        kwargs = {**self.reduce, "temperatures": self.temperatures, "cache": self.cache, **kwargs}
+        kwargs = {**self.reduce, "temperatures": self.temperatures, "cache": self.cache,
+                  "exclude_steps": self.exclude_steps, **kwargs}
         out = split_series(scans, detector or channels.JF, channels.JF_I0 if i0 is None else i0, roi=rois,
                            labels=labels, axis=axis, to_q=to_q, bins=bins, shape=shape, **kwargs)
         if reflection is not None:

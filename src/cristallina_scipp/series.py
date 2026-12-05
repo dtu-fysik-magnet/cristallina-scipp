@@ -251,8 +251,17 @@ def run_overview(raw, runs=None, temperatures=None):
 PEAK_SIGNIFICANCE = 3.0  # fitted height over its error, below which a run has no peak
 
 
-def _peak(curve, shape, run):
-    """The one-peak fit, or NaN, with a warning naming the reason, when it is not a peak in the scan.
+PEAK_MEASURES = ("center", "fwhm", "height", "area")
+
+
+def _peak_names(n_peaks):
+    """Summary names of the fitted peaks' measures: `center`, ... for one peak, `center_p0`, ... for several."""
+    return [(i, k, k if n_peaks == 1 else f"{k}_p{i}") for i in range(n_peaks) for k in PEAK_MEASURES]
+
+
+def _peak(curve, shape, run, n_peaks=1):
+    """The fitted peaks (`p0`, `p1`, ... from left to right along the readback), each NaN, with a warning naming
+    the reason, when it is not a peak in the scan.
 
     `fit_peaks` always returns a fit (it seeds from the highest point when no
     peak passes its prominence threshold), so on noise it latches onto one
@@ -261,11 +270,19 @@ def _peak(curve, shape, run):
     """
     x = curve.coords["readback"].values
     step = np.nanmedian(np.abs(np.diff(x)))
+    xu, yu = curve.coords["readback"].unit, curve.unit
+    nan = lambda unit: sc.scalar(np.nan, variance=np.nan, unit=unit)  # noqa: E731
+    none = sc.DataGroup({"center": nan(xu), "fwhm": nan(xu), "height": nan(yu),
+                         "area": nan(None if xu is None or yu is None else xu * yu)})
     try:
-        peak = fit_peaks(curve, shape=shape, coord="readback")["p0"]
+        fit = fit_peaks(curve, n=n_peaks, shape=shape, coord="readback")
     except ValueError:
-        problem = "no peak found"
-    else:
+        found = "no peak found" if n_peaks == 1 else f"fewer than {n_peaks} peaks found"
+        warnings.warn(f"run {run}: {found}; fit values are NaN", stacklevel=3)
+        return [none] * n_peaks
+    peaks = sorted((fit[f"p{i}"] for i in range(n_peaks)), key=lambda p: p["center"].value)
+    out = []
+    for i, peak in enumerate(peaks):
         c, w, h = peak["center"], peak["fwhm"], peak["height"]
         if not np.nanmin(x) < c.value < np.nanmax(x):
             problem = "the fitted centre is on the edge of the scan"
@@ -274,16 +291,16 @@ def _peak(curve, shape, run):
         elif not h.value > PEAK_SIGNIFICANCE * np.sqrt(h.variance):
             problem = f"the fitted height is not {PEAK_SIGNIFICANCE:g} times its error"
         else:
-            return peak
-    warnings.warn(f"run {run}: {problem}; fit values are NaN", stacklevel=3)
-    xu, yu = curve.coords["readback"].unit, curve.unit
-    nan = lambda unit: sc.scalar(np.nan, variance=np.nan, unit=unit)  # noqa: E731
-    return sc.DataGroup({"center": nan(xu), "fwhm": nan(xu), "height": nan(yu),
-                         "area": nan(None if xu is None or yu is None else xu * yu)})
+            out.append(peak)
+            continue
+        which = "" if n_peaks == 1 else f"peak p{i}: "
+        warnings.warn(f"run {run}: {which}{problem}; fit values are NaN", stacklevel=3)
+        out.append(none)
+    return out
 
 
-def run_series(scans, detector, i0=None, roi=None, *, labels=None, n_edge=3, shape="lorentzian",
-               temperatures=None, **reduce_kwargs) -> sc.DataGroup:
+def run_series(scans, detector, i0=None, roi=None, *, labels=None, n_edge=3, shape="lorentzian", n_peaks=1,
+               exclude_steps=None, temperatures=None, **reduce_kwargs) -> sc.DataGroup:
     """Reduce each run to one point: integrated intensity, position and width.
 
     For every run, the detector is summed over the ROI per step
@@ -296,7 +313,9 @@ def run_series(scans, detector, i0=None, roi=None, *, labels=None, n_edge=3, sha
       ([`integrate`][cristallina_scipp.peaks.integrate]), no clipping,
       variances propagated;
     - `center`, `fwhm`, `height`, `area`: one-peak fit plus linear background
-      ([`fit_peaks`][cristallina_scipp.peaks.fit_peaks]), NaN when no peak is found;
+      ([`fit_peaks`][cristallina_scipp.peaks.fit_peaks]), NaN when no peak is found.
+      With `n_peaks=2`, `center_p0`, ..., `center_p1`, ... instead, `p0` the
+      peak at the lowest readback;
     - `centroid`, `moment_fwhm`: moments of the background-subtracted curve. For
       Lorentzian peaks `moment_fwhm` is much larger than the fitted FWHM,
       because the tails dominate the second moment.
@@ -311,6 +330,10 @@ def run_series(scans, detector, i0=None, roi=None, *, labels=None, n_edge=3, sha
             given for every run become coordinates.
         n_edge: Points at each end used for the integral's background.
         shape: Peak shape for the fit, `"lorentzian"`, `"gaussian"` or `"voigt"`.
+        n_peaks: Number of peaks fitted to each run's curve.
+        exclude_steps: `{run: [step, ...]}`, steps left out of a run (its curve,
+            measures and readings), e.g. a step where the beam or a motor
+            misbehaved; a catalogue's `[exclude_steps]`.
         temperatures: Names for thermometers, as for
             [`run_metadata`][cristallina_scipp.series.run_metadata].
 
@@ -333,7 +356,7 @@ def run_series(scans, detector, i0=None, roi=None, *, labels=None, n_edge=3, sha
     measures, meta, curves, where, i0_unit, kept = [], [], {}, [], None, []
     for run in tqdm(runs, desc="runs", leave=False):
         r = roi.get(run) if isinstance(roi, dict) else roi
-        stack = _reduce(scans[run], run, detector, i0, r, reduce_kwargs)
+        stack, steps = _reduce(scans[run], run, detector, i0, r, reduce_kwargs, (exclude_steps or {}).get(run))
         if stack is None:
             continue
         kept.append(run)
@@ -345,31 +368,46 @@ def run_series(scans, detector, i0=None, roi=None, *, labels=None, n_edge=3, sha
         if usable.sizes["step"] < 2 * n_edge + 1:
             warnings.warn(f"run {run}: {usable.sizes['step']} usable steps are too few for n_edge={n_edge}; "
                           "its measures are NaN", stacklevel=2)
-            measures.append(_no_measures(usable))
+            measures.append(_no_measures(usable, n_peaks))
         else:
             integral = integrate(usable, n_edge=n_edge, coord="readback")
             mom = moments(usable - integral["background"].data, "step", coord="readback")
-            peak = _peak(usable, shape, run)
+            peaks = _peak(usable, shape, run, n_peaks)
             measures.append({"integral": integral["area"],
-                             **{k: peak[k] for k in ("center", "fwhm", "height", "area")},
+                             **{name: peaks[i][k] for i, k, name in _peak_names(n_peaks)},
                              "centroid": mom["centroid"], "moment_fwhm": mom["fwhm"]})
-        meta.append(run_readings(scans[run], temperatures, cache=reduce_kwargs.get("cache")))
+        meta.append(run_readings(scans[run], temperatures, steps=steps, cache=reduce_kwargs.get("cache")))
         curves[str(run)] = curve.assign_coords(meta[-1])
         where.append(_where(r, stack, scans[run]))
     summary, readings = _summary(_any(kept), measures, meta, labels, where)
-    settings = _settings(detector=detector, i0=i0, i0_unit=i0_unit, n_edge=n_edge, shape=shape,
-                         temperatures=_names(temperatures), **reduce_kwargs)
+    settings = _settings(detector=detector, i0=i0, i0_unit=i0_unit, n_edge=n_edge, shape=shape, n_peaks=n_peaks,
+                         temperatures=_names(temperatures), **_excluded(exclude_steps, kept), **reduce_kwargs)
     return sc.DataGroup({"summary": summary, "readings": readings, "curves": sc.DataGroup(curves),
                          "settings": settings})
 
 
-def _reduce(scan, run, detector, i0, roi, reduce_kwargs):
-    """`reduce_scan`, or None with a warning for a run without beam, which a series leaves out."""
+def _reduce(scan, run, detector, i0, roi, reduce_kwargs, exclude=None):
+    """`(reduce_scan without the steps in exclude, the step indices kept or None for all)`, or `(None, None)` with a
+    warning for a run without beam, which a series leaves out."""
     try:
-        return reduce_scan(scan, detector, i0, roi=roi, **reduce_kwargs)
+        stack = reduce_scan(scan, detector, i0, roi=roi, **reduce_kwargs)
     except NoBeam as err:
         warnings.warn(f"run {run} left out: {err}", stacklevel=3)
-        return None
+        return None, None
+    if not exclude:
+        return stack, None
+    n = stack.sizes["step"]
+    if bad := sorted(s for s in exclude if not 0 <= s < n):
+        raise ValueError(f"run {run}: exclude_steps {bad} are not among its steps 0-{n - 1}")
+    steps = [s for s in range(n) if s not in set(exclude)]
+    return stack[sc.array(dims=["step"], values=[s in steps for s in range(n)])], steps
+
+
+def _excluded(exclude_steps, runs):
+    """`{"exclude_steps": "300: 3, 4; 412: 0"}` for the series' settings, empty when no step was left out."""
+    text = "; ".join(f"{r}: {', '.join(map(str, sorted(exclude_steps[r])))}"
+                     for r in runs if (exclude_steps or {}).get(r))
+    return {"exclude_steps": text} if text else {}
 
 
 def _any(runs):
@@ -378,14 +416,15 @@ def _any(runs):
     return runs
 
 
-def _no_measures(curve):
+def _no_measures(curve, n_peaks=1):
     """NaN for every measure of a run with too few usable steps, with variances where measured ones have them
     (fits always, the integral with photon counts, moments never)."""
     xu, yu = curve.coords["readback"].unit, curve.unit
     area = None if xu is None or yu is None else xu * yu
     nan = lambda unit, var=True: sc.scalar(np.nan, variance=np.nan if var else None, unit=unit)  # noqa: E731
     counted = curve.variances is not None
-    return {"integral": nan(area, counted), "center": nan(xu), "fwhm": nan(xu), "height": nan(yu), "area": nan(area),
+    units = {"center": xu, "fwhm": xu, "height": yu, "area": area}
+    return {"integral": nan(area, counted), **{name: nan(units[k]) for _, k, name in _peak_names(n_peaks)},
             "centroid": nan(xu, False), "moment_fwhm": nan(xu, False)}
 
 
@@ -476,7 +515,7 @@ def _version():
 
 
 def split_series(scans, detector, i0=None, roi=None, *, labels=None, axis="x", to_q=None, bins=None,
-                 shape="voigt", temperatures=None, **reduce_kwargs) -> sc.DataGroup:
+                 shape="voigt", exclude_steps=None, temperatures=None, **reduce_kwargs) -> sc.DataGroup:
     """One point per run: is the reflection split, and by how much?
 
     For every run, [`fit_split`][cristallina_scipp.split.fit_split] compares
@@ -521,7 +560,7 @@ def split_series(scans, detector, i0=None, roi=None, *, labels=None, axis="x", t
     measures, meta, where, maps, best, kept = [], [], [], {}, {}, []
     for run in tqdm(runs, desc="runs", leave=False):
         r = roi.get(run) if isinstance(roi, dict) else roi
-        stack = _reduce(scans[run], run, detector, i0, r, reduce_kwargs)
+        stack, steps = _reduce(scans[run], run, detector, i0, r, reduce_kwargs, (exclude_steps or {}).get(run))
         if stack is None:
             continue
         kept.append(run)
@@ -542,13 +581,13 @@ def split_series(scans, detector, i0=None, roi=None, *, labels=None, axis="x", t
             m |= {f"separation_{name}": two["separation"][name], f"fwhm_{name}": two["fwhm"][name],
                   f"center_{name}": one["center"][name]}
         measures.append(m)
-        meta.append(run_readings(scans[run], temperatures, cache=reduce_kwargs.get("cache")))
+        meta.append(run_readings(scans[run], temperatures, steps=steps, cache=reduce_kwargs.get("cache")))
         where.append(_where(r, stack, scans[run]))
         maps[str(run)], best[str(run)] = data, two["best_fit"]
     summary, readings = _summary(_any(kept), measures, meta, labels, where)
     settings = _settings(detector=detector, i0=i0, shape=shape, temperatures=_names(temperatures),
                          space="reciprocal" if to_q else f"detector {axis}",
-                         **reduce_kwargs)
+                         **_excluded(exclude_steps, kept), **reduce_kwargs)
     return sc.DataGroup({"summary": summary, "readings": readings, "maps": sc.DataGroup(maps), "best_fit": sc.DataGroup(best),
                          "settings": settings})
 
