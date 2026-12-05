@@ -29,3 +29,7 @@ __all__ = [
     "split_series", 
     "add_field_angles",
 ]
+
+from . import completion as _completion
+
+_completion.register()  # tab completion of group names, in an IPython session

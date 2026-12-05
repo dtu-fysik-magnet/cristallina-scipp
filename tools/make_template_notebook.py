@@ -43,7 +43,8 @@ CATALOGUE = DATA_ROOT / PGROUP / "work" / "catalogue"           # shared checkou
 RESULTS = DATA_ROOT / PGROUP / "work" / "results" / os.environ.get("USER", "me")
 
 # One set of reduction settings for every series that ends up on the same plot. To read from the catalogue's
-# cache, use cutoffs it holds (see the comments import-pgroup writes, and docs how-to/fast-series).
+# cache, use cutoffs it holds (see the comments import-pgroup writes, and docs how-to/fast-series). If the catalogue
+# has a [reduce] table, every series already uses it: remove these keys here to use the catalogue's.
 REDUCE = dict(
     cutoff=7.0,           # keV: pixel values below are not Bragg photons
     i0_cutoff=2.5,        # keV: the same for the JF I0 detector

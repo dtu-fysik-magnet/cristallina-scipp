@@ -64,7 +64,8 @@ python -m cristallina_scipp.autoreduce --catalogue catalogue/ --group "energy 0T
     --window bragg=4.5 --window fluorescence=5.4:6.85 --i0-cutoffs 2 2.5
 ```
 
-A series can then use any of these windows and I0 cutoffs. Reducing a run takes about as long as one series reading
+A series can then use any of these windows and I0 cutoffs. Put the ones your series use in the catalogue's
+[`[reduce]`](catalogue.md#what-goes-in-it) table, so that every series asks for the same ones. Reducing a run takes about as long as one series reading
 every pulse from the raw files. Steps already reduced are skipped, so the same command can be rerun while a group
 is still being measured.
 

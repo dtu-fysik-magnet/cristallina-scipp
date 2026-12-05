@@ -17,6 +17,19 @@ Only what the data files do not record:
   Fill the latter with `python -m cristallina_scipp.autoreduce --catalogue p2xxxx.toml --group NAME`, or add
   `--slurm` for a job array to submit with `sbatch`; notebooks only read caches. See
   [fast series](fast-series.md), which also starts a catalogue from the beamline's pgroup module.
+- **`[reduce]`** (optional): the experiment's reduction settings, used by every
+  [`series`][cristallina_scipp.catalogue.Catalogue.series] and `split_series` that doesn't give its own: `cutoff`,
+  `upper_cutoff` and `i0_cutoff` (keV), `photon_energy` (keV, of the detected photons) and `max_pulses`. Leave a key
+  out for none. A keyword given to a series wins, and its `settings` record the values used. For example, a Bragg
+  cutoff above the fluorescence line:
+
+    ```toml
+    [reduce]
+    cutoff = 6.85      # keV
+    i0_cutoff = 2.0    # keV, the butler's I0 cutoff
+    photon_energy = 7.49
+    ```
+
 - **`[rois]`**: named ROIs, `{ left, right, bottom, top }` in pixels (rows `bottom:top`, columns `left:right`, as
   [`ROI`][cristallina_scipp.ROI]).
 - **`[[geometry]]`**: detector calibration by run range, with the keywords of
@@ -72,6 +85,10 @@ cat.geometry(470)                # calibration for angles.geometry_from_step
 scan = cat.scan(470)             # SFScanInfo
 series = cat.series("energy 0T", cutoff=7.0, i0_cutoff=2.5, photon_energy=7.511)
 ```
+
+In Jupyter or IPython, Tab completes the names: group names in `cat.series("en<TAB>` (and in `split_series`,
+`runs`, `labels` and `overview`, also inside a list of groups), and ROI and group names in `cat.rois["<TAB>` and
+`cat.groups["<TAB>`.
 
 ## Keep it up to date
 
