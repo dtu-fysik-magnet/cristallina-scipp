@@ -11,6 +11,10 @@ in an existing notebook or catalogue.
 
 ### Added
 
+- `cat.stack(run, group)` reduces one run as a series does, keeping its detector images: the group's ROI grown by
+  `margin` (0.3 of its size) on each side, or the whole detector without a group. `cs.plot_views(stacks, over)`
+  draws them summed over the steps (the detector image), `y` (detector x against the readback) or `x`, one panel
+  per run or one column per view, normalised by I0; `cs.project` gives one such view as a DataArray.
 - A catalogue's optional `[reduce]` table sets the experiment's `cutoff`, `upper_cutoff`, `i0_cutoff`,
   `photon_energy` and `max_pulses` once: every `cat.series` and `cat.split_series` uses them unless the call gives its
   own. Unknown keys, values that aren't numbers, and a key set in two files are errors on load. Catalogues using it

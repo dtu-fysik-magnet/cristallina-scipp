@@ -315,6 +315,34 @@ class Catalogue:
 
         return SFScanInfo(str(self.scan_path(run)))
 
+    def stack(self, run, group=None, *, margin=0.3, detector=None, i0=None, **kwargs):
+        """One run's detector images per step, `(step, y, x)`, to look at with
+        [`plot_views`][cristallina_scipp.plot.plot_views] or `plopp.slicer`.
+
+        Reduced as a series reduces it: the catalogue's `[reduce]` values, its caches and
+        `[exclude_steps]`, and without the steps where the beam dropped.
+
+        Args:
+            run: The run number.
+            group: Crop to this group's ROI for the run, grown by `margin` of its size on
+                each side and cut at the detector's edge. By default, the whole detector.
+            margin: Fraction of the ROI's width and height added on each side.
+            detector, i0: Default to `channels.JF` and `channels.JF_I0`.
+            **kwargs: Passed to [`reduce_scan`][cristallina_scipp.reduce_scan]; they win over `[reduce]`.
+        """
+        from .series import _reduce, _usable
+
+        roi = None if group is None else self.roi(group, run)
+        if roi is not None:
+            dx, dy = round(margin * roi.width), round(margin * roi.height)
+            roi = ROI(max(0, roi.left - dx), roi.right + dx, max(0, roi.bottom - dy), roi.top + dy, roi.name)
+        kwargs = {**self.reduce, "cache": self.cache, **kwargs}
+        stack, _ = _reduce(self.scan(run), run, detector or channels.JF, channels.JF_I0 if i0 is None else i0, roi,
+                           kwargs, self.exclude_steps.get(run), clip_roi=True)
+        if stack is None:
+            raise ValueError(f"run {run} has no step with beam")
+        return stack[_usable(stack, run)]
+
     def overview(self, runs=None):
         """[`run_overview`][cristallina_scipp.series.run_overview] of `raw`, with each run's group(s).
 
