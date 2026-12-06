@@ -1,4 +1,5 @@
 import os
+from pathlib import Path
 
 import h5py
 import numpy as np
@@ -149,3 +150,13 @@ def test_a_catalogue_group_is_reduced_into_its_cache_or_as_a_slurm_job(reduced, 
     subprocess.run(["bash", job], env={**os.environ, "SLURM_ARRAY_TASK_ID": "0", "SLURM_CPUS_PER_TASK": "1"},
                    check=True, capture_output=True)  # the task's body, run as SLURM would
     assert (tmp_path / "from_job" / "run0045.h5").is_file()
+    assert "export PYTHONPATH=" in job.read_text()  # the job imports this cristallina_scipp, wherever it is installed
+
+
+def test_runs_are_reduced_in_parallel_processes(reduced, tmp_path):
+    scan, folder = reduced
+    run = Path(scan.fname).parents[1]
+    with pytest.warns(UserWarning, match="run9999"):  # a broken run is reported; the others go on
+        done = autoreduce.reduce_runs([run, run.parent / "run9999"], tmp_path, windows={"fluorescence": (1.5, 1.8)},
+                                      i0_cutoffs=(0.6,), workers=2, threads=1)
+    assert done == [tmp_path / "run0045.h5"]

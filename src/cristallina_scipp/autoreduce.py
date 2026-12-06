@@ -27,6 +27,9 @@ or every run of catalogue groups, into the catalogue's first `cache` folder that
 prints a SLURM job array doing the same, one run per task, instead of running it:
 
     python -m cristallina_scipp.autoreduce --catalogue p2xxxx.toml --group rocking --group trx [--slurm]
+
+`--workers 8` reduces 8 runs at once on the cores of one machine; from a notebook,
+[`reduce_runs`][cristallina_scipp.autoreduce.reduce_runs] does the same.
 """
 
 import argparse
@@ -36,6 +39,7 @@ import os
 import shlex
 import sys
 import threading
+import warnings
 from pathlib import Path
 
 import h5py
@@ -114,6 +118,43 @@ def reduce_run(scan_json, out_dir, windows=WINDOWS, detector=channels.JF, i0=cha
             group.attrs.update(settings, sources=sources, version=_version())
             h5.flush()  # a reader sees each step as soon as it is written
     return out
+
+
+def reduce_runs(runs, out_dir, windows=WINDOWS, detector=channels.JF, i0=channels.JF_I0, i0_cutoffs=I0_CUTOFFS,
+                workers=None, threads=2):
+    """[`reduce_run`][cristallina_scipp.autoreduce.reduce_run] on many raw run folders at once, from a notebook.
+
+    Each run goes to one of `workers` processes (default: the cores this process may use, over `threads`), each
+    with `threads` numba and OpenMP threads, so they don't all share one core. The workers run the same Python and
+    `cristallina_scipp` as the caller. A run that fails (e.g. one still being written) is reported with a
+    warning; the others go on. Returns the files written, in the order the runs finished.
+    """
+    import multiprocessing
+    from concurrent.futures import ProcessPoolExecutor, as_completed
+
+    from tqdm.auto import tqdm
+
+    workers = workers or max(1, len(os.sched_getaffinity(0)) // threads)
+    limits = {"NUMBA_NUM_THREADS": str(threads), "OMP_NUM_THREADS": str(threads)}
+    saved = {k: os.environ.get(k) for k in limits}
+    os.environ.update(limits)  # read by each worker as it starts: spawned, so numba is imported afresh there
+    done = []
+    try:
+        with ProcessPoolExecutor(workers, mp_context=multiprocessing.get_context("spawn")) as pool:
+            jobs = {pool.submit(reduce_run, Path(run) / "meta" / "scan.json", out_dir, windows, detector, i0,
+                                i0_cutoffs): run for run in runs}
+            for job in tqdm(as_completed(jobs), total=len(jobs), desc="runs"):
+                try:
+                    done.append(job.result())
+                except Exception as err:  # noqa: BLE001 -- one bad run doesn't stop the rest
+                    warnings.warn(f"{jobs[job]}: {type(err).__name__}: {err}", stacklevel=2)
+    finally:
+        for k, v in saved.items():
+            if v is None:
+                os.environ.pop(k)
+            else:
+                os.environ[k] = v
+    return done
 
 
 class ReducedCache:
@@ -224,6 +265,7 @@ def slurm_job(runs, out, options):
     """A SLURM job array reducing one of `runs` (raw run folders) per task into `out`, with `options` (CLI flags)."""
     # ponytail: no partition, time or account; add them with the beamline's settings
     command = f'{shlex.quote(sys.executable)} -m cristallina_scipp.autoreduce "$RUN" {shlex.join([str(out), *options])}'
+    here = shlex.quote(str(Path(__file__).resolve().parents[1]))  # this cristallina_scipp, even from ~/.local
     return "\n".join([
         "#!/bin/bash",
         "#SBATCH --job-name=autoreduce",
@@ -231,6 +273,7 @@ def slurm_job(runs, out, options):
         "#SBATCH --cpus-per-task=4",
         "#SBATCH --output=autoreduce_%A_%a.log",
         "export NUMBA_NUM_THREADS=$SLURM_CPUS_PER_TASK OMP_NUM_THREADS=$SLURM_CPUS_PER_TASK",
+        f"export PYTHONPATH={here}${{PYTHONPATH:+:$PYTHONPATH}}",
         f"RUNS=({' '.join(shlex.quote(str(r)) for r in runs)})",
         "RUN=${RUNS[$SLURM_ARRAY_TASK_ID]}",
         command,
@@ -248,6 +291,7 @@ def main(argv=None):
     parser.add_argument("--window", type=_window, action="append", metavar="NAME=LOWER[:UPPER]",
                         help="energy window in keV, e.g. bragg=4.5 or fluorescence=5.4:6.85 (repeat for several)")
     parser.add_argument("--i0-cutoffs", type=float, nargs="+", default=I0_CUTOFFS, metavar="KEV")
+    parser.add_argument("--workers", type=int, default=1, help="runs reduced at once, in separate processes")
     args = parser.parse_args(argv)
     windows = dict(args.window) if args.window else WINDOWS
     if args.catalogue:
@@ -261,6 +305,9 @@ def main(argv=None):
     if args.slurm:
         options = [f for w, (lo, hi) in windows.items() for f in ("--window", f"{w}={lo}" + (f":{hi}" if hi else ""))]
         print(slurm_job(runs, out, [*options, "--i0-cutoffs", *map(str, args.i0_cutoffs)]), end="")
+        return
+    if args.workers > 1:
+        print(*reduce_runs(runs, out, windows, i0_cutoffs=args.i0_cutoffs, workers=args.workers), sep="\n")
         return
     for run in runs:
         print(reduce_run(run / "meta" / "scan.json", out, windows, i0_cutoffs=args.i0_cutoffs))

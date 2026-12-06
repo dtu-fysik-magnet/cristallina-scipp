@@ -69,9 +69,24 @@ A series can then use any of these windows and I0 cutoffs. Put the ones your ser
 every pulse from the raw files. Steps already reduced are skipped, so the same command can be rerun while a group
 is still being measured.
 
+To reduce several runs at once on the cores you have, e.g. in a Jupyter session with 16 cores, add `--workers 8`,
+or from a notebook:
+
+```python
+from cristallina_scipp.autoreduce import reduce_runs
+
+runs = sorted({run for group in ["energy 0T", "energy 1T"] for run in cat.runs(group)})
+reduce_runs([cat.scan_path(run).parents[1] for run in runs], cat.cache[0],
+            windows={"bragg": (4.5, None), "fluorescence": (5.4, 6.85)}, i0_cutoffs=(2.0, 2.5))
+```
+
+Each run goes to its own process, with 2 threads each by default (`threads=`), using the same Python and
+cristallina-scipp as the notebook.
+
 To run it on the cluster instead, add `--slurm`: it prints a SLURM job array, one run per task. Add your
 partition and time limit, then submit it with `sbatch`. When several reductions run side by side, limit each one's
-threads (`NUMBA_NUM_THREADS`); the job does this for you.
+threads (`NUMBA_NUM_THREADS`); the job does this for you. The job also puts the cristallina-scipp that printed it
+first on `PYTHONPATH`, so a development install in `~/.local` is used even where the batch environment leaves it out.
 
 Notebooks only read caches. A step that neither cache holds is read from the raw files and not written back.
 
