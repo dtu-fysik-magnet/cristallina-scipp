@@ -72,5 +72,5 @@ def test_a_pgroup_module_becomes_a_catalogue_file(module, tmp_path, capsys):
     assert cat.raw == catalogue.Path("/sf/cristallina/data/p12345/raw")
     assert "lower_cutoff_threshold = 4.5 keV, except run 7: 3.0" in text
     assert "process_bragg: 33-40, 45" in text and "process_overview: every run" in text
-    assert "--window bragg=4.5 --window fluorescence=5.4:6.85" in text
+    assert cat.windows == {"bragg": (4.5, None), "fluorescence": (5.4, 6.85), "bragg_cutoff_fluorescence": (6.85, None)}
     assert "Thermometers p12345 reads: 8, A" in text

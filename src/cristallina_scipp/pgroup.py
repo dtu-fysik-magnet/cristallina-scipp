@@ -58,9 +58,10 @@ def _optional(package, name):
 def catalogue_toml(package, reduced=None, data_root=DATA_ROOT) -> str:
     """A catalogue file's text from a pgroup module (imported, or its name).
 
-    It holds `raw`, `cache` (our reduced folder, then the butler's), and `[rois]`; the cutoffs, the butler's jobs
-    and the thermometers the module reads come as comments, with the `autoreduce` command that reduces the same
-    energy windows. `reduced` defaults to `<data_root>/<pgroup>/work/reduced`.
+    It holds `raw`, `cache` (our reduced folder, then the butler's), `[rois]` and `[windows]`: the module's default
+    Bragg cutoff as `bragg`, its fluorescence window as `fluorescence`, and the cutoff above that window, as the
+    butler's `bragg_cutoff_fluorescence` job uses it. The parameters, the butler's jobs and the thermometers the
+    module reads come as comments. `reduced` defaults to `<data_root>/<pgroup>/work/reduced`.
     """
     pkg = importlib.import_module(package) if isinstance(package, str) else package
     pgroup = getattr(pkg, "pgroup", pkg.__name__)
@@ -84,7 +85,7 @@ def catalogue_toml(package, reduced=None, data_root=DATA_ROOT) -> str:
     windows = {}
     params = _optional(pkg, "parameters")
     if params is not None:
-        lines.append(f"# {pkg.__name__}.parameters (series take cutoffs as arguments, not from the catalogue):")
+        lines.append(f"# {pkg.__name__}.parameters (the windows are in [windows] below):")
         for name, value in vars(params).items():
             if isinstance(value, defaultdict):  # a default with per-run exceptions
                 special = ", ".join(f"run {k}: {v}" for k, v in sorted(value.items())) or "none"
@@ -99,6 +100,8 @@ def catalogue_toml(package, reduced=None, data_root=DATA_ROOT) -> str:
         fluo = (getattr(params, "FLUORESCENCE_LOWER_CUTOFF_KEV", None), getattr(params, "FLUORESCENCE_UPPER_CUTOFF_KEV", None))
         if fluo[0] is not None:
             windows["fluorescence"] = fluo
+        if fluo[1] is not None:  # the butler's bragg_cutoff_fluorescence: one fluorescence photon is cut
+            windows["bragg_cutoff_fluorescence"] = (fluo[1], None)
         lines.append("")
 
     jobs = getattr(_optional(pkg, "processors"), "SCHEDULED_JOBS", None)
@@ -108,10 +111,12 @@ def catalogue_toml(package, reduced=None, data_root=DATA_ROOT) -> str:
         lines.append("")
 
     if windows:
-        flags = " ".join(f"--window {w}={lo}" + (f":{hi}" if hi is not None else "") for w, (lo, hi) in windows.items())
-        lines += ["# Fill our cache with the same energy windows (all in one pass over the frames), e.g. for a group:",
-                  f"#   python -m cristallina_scipp.autoreduce --catalogue <this folder> --group <name> {flags} "
+        lines += ["# Energy windows (keV, lower and optional upper cutoff). A group's `window = \"name\"` picks one for its",
+                  "# series; autoreduce stores a sum for each, all in one pass over the frames, e.g. for a group:",
+                  "#   python -m cristallina_scipp.autoreduce --catalogue <this folder> --group <name> "
                   "--i0-cutoffs 2 2.5 [--slurm]",
+                  "[windows]",
+                  *(f"{w} = [{lo}" + (f", {hi}]" if hi is not None else "]") for w, (lo, hi) in windows.items()),
                   ""]
 
     sources = "\n".join(p.read_text(errors="replace") for p in Path(pkg.__file__).parent.glob("*.py"))

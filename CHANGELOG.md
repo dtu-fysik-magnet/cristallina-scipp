@@ -11,6 +11,12 @@ in an existing notebook or catalogue.
 
 ### Added
 
+- A catalogue's `[windows]` table names energy windows (`fluorescence = [5.4, 6.85]`, `bragg = [4.5]`), and a
+  group's `window` key picks one: its series, split series and stacks use that window's cutoffs instead of
+  `[reduce]`'s, and `settings["window"]` records it. `cat.series(..., window=...)` picks one for a call; groups with
+  different windows in one series, or a window given with `cutoff`, are errors. `import-pgroup` writes the table
+  from the module's parameters, including the butler's `bragg_cutoff_fluorescence` (above the fluorescence window),
+  and `autoreduce --catalogue` stores a sum for each window unless `--window` is given.
 - `cat.stack(run, group)` reduces one run as a series does, keeping its detector images: the group's ROI grown by
   `margin` (0.3 of its size) on each side, or the whole detector without a group. `cs.plot_views(stacks, over)`
   draws them summed over the steps (the detector image), `y` (detector x against the readback) or `x`, one panel
