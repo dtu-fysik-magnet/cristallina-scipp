@@ -311,7 +311,8 @@ def _peak(curve, shape, run, n_peaks=1):
 
 
 def run_series(scans, detector, i0=None, roi=None, *, labels=None, n_edge=3, shape="lorentzian", n_peaks=1,
-               exclude_steps=None, temperatures=None, **reduce_kwargs) -> sc.DataGroup:
+               exclude_steps=None, temperatures=None, background=None, bg_height=10, bg_gap=2,
+               **reduce_kwargs) -> sc.DataGroup:
     """Reduce each run to one point: integrated intensity, position and width.
 
     For every run, the detector is summed over the ROI per step
@@ -339,9 +340,15 @@ def run_series(scans, detector, i0=None, roi=None, *, labels=None, n_edge=3, sha
         labels: `{run: {name: value}}`, e.g. sample, reflection or field angle
             from a [`Catalogue`][cristallina_scipp.catalogue.Catalogue]. Names
             given for every run become coordinates.
-        n_edge: Points at each end used for the integral's background.
+        n_edge: Points at each end used for the integral's background; 0 for none (with `background="bands"`,
+            as the beamline notebooks do).
         shape: Peak shape for the fit, `"lorentzian"`, `"gaussian"` or `"voigt"`.
         n_peaks: Number of peaks fitted to each run's curve.
+        background: `"bands"` subtracts, at every step, the mean pixel of two bands beside the ROI times the
+            ROI's pixel count, as the beamline notebooks' `background="bands"`: `bg_height` rows tall, `bg_gap` rows
+            above and below the ROI, over its columns, cut at the detector's edge. Read in the same pass as the
+            ROI, from a cache or the raw files. Its counting error is propagated. None (default): no band
+            background, only the integral's `n_edge` line.
         exclude_steps: `{run: [step, ...]}`, steps left out of a run (its curve,
             measures and readings), e.g. a step where the beam or a motor
             misbehaved; a catalogue's `[exclude_steps]`.
@@ -363,15 +370,22 @@ def run_series(scans, detector, i0=None, roi=None, *, labels=None, n_edge=3, sha
             `series.save_hdf5(path)`, `scipp.io.load_hdf5(path)`.
     """
     runs = list(scans)
+    if background not in (None, "bands"):
+        raise ValueError(f'background={background!r}: give "bands" or None')
+    if background and (roi is None or isinstance(roi, dict) and None in roi.values()):
+        raise ValueError('background="bands" needs an ROI for every run: the bands are beside it')
     labels = labels or {}
     measures, meta, curves, where, i0_unit, kept = [], [], {}, [], None, []
     for run in tqdm(runs, desc="runs", leave=False):
         r = roi.get(run) if isinstance(roi, dict) else roi
-        stack, steps = _reduce(scans[run], run, detector, i0, r, reduce_kwargs, (exclude_steps or {}).get(run))
+        bands = background == "bands"
+        stack, steps = _reduce(scans[run], run, detector, i0, _with_bands(r, bg_height, bg_gap) if bands else r,
+                               reduce_kwargs, (exclude_steps or {}).get(run), clip_roi=bands)
         if stack is None:
             continue
         kept.append(run)
-        curve = stack.sum(["y", "x"])
+        stack, band = _bands(stack, r, bg_height, bg_gap, run) if bands else (stack, None)
+        curve = stack.sum(["y", "x"]) if band is None else stack.sum(["y", "x"]) - band
         if i0 is not None:  # per unit of I0, in I0's own unit (keV for the JF I0 detector)
             i0_unit = stack.coords["i0"].unit
             curve = curve / (stack.coords["i0"] / sc.scalar(1.0, unit=i0_unit))
@@ -391,13 +405,41 @@ def run_series(scans, detector, i0=None, roi=None, *, labels=None, n_edge=3, sha
         curves[str(run)] = curve.assign_coords(meta[-1])
         where.append(_where(r, stack, scans[run]))
     summary, readings = _summary(_any(kept), measures, meta, labels, where)
+    bands = {"background": "bands", "bg_height": bg_height, "bg_gap": bg_gap} if background else {}
     settings = _settings(detector=detector, i0=i0, i0_unit=i0_unit, n_edge=n_edge, shape=shape, n_peaks=n_peaks,
-                         temperatures=_names(temperatures), **_excluded(exclude_steps, kept), **reduce_kwargs)
+                         temperatures=_names(temperatures), **bands, **_excluded(exclude_steps, kept), **reduce_kwargs)
     return sc.DataGroup({"summary": summary, "readings": readings, "curves": sc.DataGroup(curves),
                          "settings": settings})
 
 
-def _reduce(scan, run, detector, i0, roi, reduce_kwargs, exclude=None):
+def _with_bands(roi, height, gap):
+    """The ROI grown by `gap + height` rows up and down (cut at row 0), to read its background bands with it."""
+    from .load import ROI
+
+    grow = gap + height
+    return ROI(roi.cols.start, roi.cols.stop, max(0, roi.rows.start - grow), roi.rows.stop + grow,
+               getattr(roi, "name", None))
+
+
+def _bands(stack, roi, height, gap, run):
+    """`(stack cut to the ROI, background per step)`: the mean pixel of the bands `gap` rows below and above the
+    ROI and `height` rows tall, times the ROI's pixel count; None, with a warning, if no band row is on the detector."""
+    y = stack.coords["y"].values
+
+    def rows(lo, hi):
+        return stack[sc.array(dims=["y"], values=(y >= lo) & (y < hi))]
+
+    lo, hi = roi.rows.start, roi.rows.stop
+    inside = rows(lo, hi)
+    parts = [p for p in (rows(lo - gap - height, lo - gap), rows(hi + gap, hi + gap + height)) if p.sizes["y"]]
+    if not parts:
+        warnings.warn(f"run {run}: no background band beside the ROI is on the detector; none subtracted",
+                      stacklevel=3)
+        return inside, None
+    return inside, sc.concat(parts, "y").mean(["y", "x"]) * float(inside.sizes["y"] * inside.sizes["x"])
+
+
+def _reduce(scan, run, detector, i0, roi, reduce_kwargs, exclude=None, clip_roi=False):
     """`(reduce_scan without the steps in exclude, the step indices kept or None for all)`, or `(None, None)` with a
     warning for a run without beam, which a series leaves out."""
     steps = None
@@ -407,7 +449,7 @@ def _reduce(scan, run, detector, i0, roi, reduce_kwargs, exclude=None):
             raise ValueError(f"run {run}: exclude_steps {bad} are not among its steps 0-{n - 1}")
         steps = [s for s in range(n) if s not in set(exclude)]
     try:
-        return reduce_scan(scan, detector, i0, roi=roi, steps=steps, **reduce_kwargs), steps
+        return reduce_scan(scan, detector, i0, roi=roi, steps=steps, clip_roi=clip_roi, **reduce_kwargs), steps
     except NoBeam as err:
         warnings.warn(f"run {run} left out: {err}", stacklevel=3)
         return None, None
