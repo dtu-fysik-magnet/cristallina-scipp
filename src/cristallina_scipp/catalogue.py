@@ -39,6 +39,22 @@ besides `runs` is a label: it becomes a coordinate of the
 `roi` can also map run ranges to ROI names, for peaks that move with field:
 `roi = { "781-786" = "600 0T", "787-789" = "600 0.6T" }`.
 
+`[windows]` names the detector's energy windows (keV, a lower cutoff and an
+optional upper one), and a group's `window` key picks one for its series instead
+of `[reduce]`'s `cutoff` and `upper_cutoff`; `cristallina-catalogue import-pgroup`
+writes them from the pgroup module, and autoreduction fills the cache with all of them:
+
+```toml
+[windows]
+bragg = [4.5]
+fluorescence = [5.4, 6.85]
+
+[groups."edge scan"]
+runs = "45"
+roi = "full"
+window = "fluorescence"
+```
+
 A catalogue can also be a folder of TOML files, read as one: people working
 on different series then edit different files. For keeping it in git during
 an experiment, see `cristallina-catalogue setup` and the how-to.
@@ -55,7 +71,7 @@ from .load import ROI
 from . import channels
 from .series import reserved, scan_state
 
-SECTIONS = {"raw", "cache", "reduce", "exclude_steps", "rois", "geometry", "groups", "samples", "temperatures"}
+SECTIONS = {"raw", "cache", "reduce", "windows", "exclude_steps", "rois", "geometry", "groups", "samples", "temperatures"}
 REDUCE_KEYS = {"cutoff", "upper_cutoff", "i0_cutoff", "photon_energy", "max_pulses"}  # defaults for every series
 GEOMETRY_KEYS = {"x0", "y0", "d0", "z0", "stt0"}  # required in each [[geometry]] entry, besides runs
 GEOMETRY_OPTIONAL = {"pixel_size"}
@@ -82,7 +98,7 @@ def _files(path):
 
 def _merge(files):
     """One document from several catalogue files; a name defined twice, or an unknown section, is an error."""
-    doc, origin = {"reduce": {}, "exclude_steps": {}, "rois": {}, "groups": {}, "samples": {}, "temperatures": {},
+    doc, origin = {"reduce": {}, "windows": {}, "exclude_steps": {}, "rois": {}, "groups": {}, "samples": {}, "temperatures": {},
                    "geometry": []}, {}
     for f in files:
         try:
@@ -97,10 +113,10 @@ def _merge(files):
                 if key in doc and doc[key] != part[key]:
                     raise ValueError(f"{f.name}: {key} = {part[key]!r}, but {origin[key]} says {doc[key]!r}")
                 doc[key], origin[key] = part[key], f.name
-        for section in ("reduce", "exclude_steps", "rois", "groups", "samples", "temperatures"):
+        for section in ("reduce", "windows", "exclude_steps", "rois", "groups", "samples", "temperatures"):
             for name, value in part.get(section, {}).items():
                 if name in doc[section]:
-                    what = f"{section}.{name}" if section in ("reduce", "exclude_steps") else f"{section[:-1]} {name!r}"
+                    what = f"{section}.{name}" if section in ("reduce", "windows", "exclude_steps") else f"{section[:-1]} {name!r}"
                     raise ValueError(f"{f.name}: {what} is also defined in {origin[section, name]}")
                 if section == "temperatures" and not isinstance(value, str):
                     raise ValueError(f"{f.name}: temperatures.{name} = {value!r}; give a LakeShore channel or a PV name")
@@ -183,6 +199,7 @@ class Catalogue:
     raw: Path
     cache: Path | list[Path] | None = None  # caches series read first, in order (cache.ButlerCache, autoreduce)
     reduce: dict = field(default_factory=dict)  # default cutoffs etc. of every series; a call's own keywords win
+    windows: dict[str, tuple[float, float | None]] = field(default_factory=dict)  # name -> (lower, upper) keV
     exclude_steps: dict[int, list[int]] = field(default_factory=dict)  # run -> steps every series leaves out
     rois: dict[str, ROI] = field(default_factory=dict)
     groups: dict[str, dict] = field(default_factory=dict)
@@ -233,6 +250,14 @@ class Catalogue:
                 if isinstance(value, bool) or not isinstance(value, (int, float)):
                     raise ValueError(f"{origin['reduce', name]}: reduce.{name} = {value!r}; give a number (keV, or "
                                      "pulses for max_pulses); leave a key out for none")
+        windows = {}
+        for name, bounds in doc["windows"].items():
+            if not (isinstance(bounds, list) and len(bounds) in (1, 2)
+                    and all(isinstance(b, (int, float)) and not isinstance(b, bool) for b in bounds)
+                    and (len(bounds) == 1 or bounds[0] < bounds[1])):
+                raise ValueError(f"{origin['windows', name]}: windows.{name} = {bounds!r}; give [lower] or "
+                                 "[lower, upper] in keV, lower below upper")
+            windows[name] = (float(bounds[0]), float(bounds[1]) if len(bounds) == 2 else None)
         exclude = {}
         for spec, steps in doc["exclude_steps"].items():
             where = f"{origin['exclude_steps', spec]}: exclude_steps.{spec}"
@@ -254,7 +279,7 @@ class Catalogue:
             pvs[pv] = name
         groups = doc["groups"]
         cat = cls(raw=folder / doc.get("raw", "."), cache=_cache_paths(folder, doc.get("cache")), reduce=doc["reduce"],
-                  exclude_steps=exclude, rois=rois,
+                  windows=windows, exclude_steps=exclude, rois=rois,
                   groups=groups, samples=doc["samples"],
                   temperatures=doc["temperatures"],
                   geometry_ranges=geometry,
@@ -266,6 +291,9 @@ class Catalogue:
             if clash := sorted(k for k in cat.labels(name) if k == "group" or reserved(k)):
                 raise ValueError(f"{where}: {clash} would replace coordinates the series makes itself; rename them, "
                                  f"e.g. to nominal_{clash[0]}")
+            if "window" in group and group["window"] not in windows:
+                raise ValueError(f"{where}: window = {group['window']!r} is not in [windows] "
+                                 f"{sorted(windows) or '(none defined)'}")
             if "roi" not in group:  # a misspelt roi key would otherwise become a label, and sum the whole detector
                 raise ValueError(f'{where} has no roi; name one, or write roi = "full" for the whole detector')
             try:
@@ -280,8 +308,26 @@ class Catalogue:
         return parse_runs(self.groups[group]["runs"])
 
     def labels(self, group) -> dict:
-        """A group's labels: every key except `runs` and `roi`."""
-        return {k: v for k, v in self.groups[group].items() if k not in ("runs", "roi")}
+        """A group's labels: every key except `runs`, `roi` and `window`."""
+        return {k: v for k, v in self.groups[group].items() if k not in ("runs", "roi", "window")}
+
+    def _window(self, groups, window, kwargs):
+        """`(cutoff and upper_cutoff of the window, its name)` for a series of `groups`: `window` if given, else
+        the groups' own, which must agree; `({}, None)` for `[reduce]`'s cutoffs."""
+        if window is None:
+            named = {self.groups[g].get("window") for g in groups} or {None}
+            if len(named) > 1:
+                raise ValueError(f"the groups use different windows {sorted(map(str, named))}; give window= "
+                                 "to choose one")
+            window = named.pop()
+        if window is None:
+            return {}, None
+        if window not in self.windows:
+            raise ValueError(f"window={window!r} is not in [windows] {sorted(self.windows) or '(none defined)'}")
+        if given := sorted({"cutoff", "upper_cutoff"} & set(kwargs)):
+            raise ValueError(f"window {window!r} sets the cutoffs; give {given} or a window, not both")
+        lower, upper = self.windows[window]
+        return {"cutoff": lower, "upper_cutoff": upper}, window
 
     def roi(self, group, run) -> ROI | None:
         """The ROI for `run` in `group`, or None for `roi = "full"` (the whole detector)."""
@@ -315,7 +361,7 @@ class Catalogue:
 
         return SFScanInfo(str(self.scan_path(run)))
 
-    def stack(self, run, group=None, *, margin=0.3, detector=None, i0=None, **kwargs):
+    def stack(self, run, group=None, *, margin=0.3, detector=None, i0=None, window=None, **kwargs):
         """One run's detector images per step, `(step, y, x)`, to look at with
         [`plot_views`][cristallina_scipp.plot.plot_views] or `plopp.slicer`.
 
@@ -327,6 +373,8 @@ class Catalogue:
             group: Crop to this group's ROI for the run, grown by `margin` of its size on
                 each side and cut at the detector's edge. By default, the whole detector.
             margin: Fraction of the ROI's width and height added on each side.
+            window: A `[windows]` name; by default the group's, as for
+                [`series`][cristallina_scipp.catalogue.Catalogue.series].
             detector, i0: Default to `channels.JF` and `channels.JF_I0`.
             **kwargs: Passed to [`reduce_scan`][cristallina_scipp.reduce_scan]; they win over `[reduce]`.
         """
@@ -336,7 +384,8 @@ class Catalogue:
         if roi is not None:
             dx, dy = round(margin * roi.width), round(margin * roi.height)
             roi = ROI(max(0, roi.left - dx), roi.right + dx, max(0, roi.bottom - dy), roi.top + dy, roi.name)
-        kwargs = {**self.reduce, "cache": self.cache, **kwargs}
+        cutoffs, _ = self._window([] if group is None else [group], window, kwargs)
+        kwargs = {**self.reduce, "cache": self.cache, **cutoffs, **kwargs}
         stack, _ = _reduce(self.scan(run), run, detector or channels.JF, channels.JF_I0 if i0 is None else i0, roi,
                            kwargs, self.exclude_steps.get(run), clip_roi=True)
         if stack is None:
@@ -364,7 +413,7 @@ class Catalogue:
         table["group"] = [("; ".join(groups.get(run, []))) for run in table.index]
         return table.sort_index()
 
-    def series(self, groups, detector=None, i0=None, **kwargs):
+    def series(self, groups, detector=None, i0=None, *, window=None, **kwargs):
         """[`run_series`][cristallina_scipp.series.run_series] over one group or several.
 
         Runs are taken in catalogue order, with each group's ROI and labels and
@@ -378,6 +427,9 @@ class Catalogue:
             groups: A group name or a list of names, e.g. the groups of one
                 field-angle series.
             detector, i0: Default to `channels.JF` and `channels.JF_I0`.
+            window: A `[windows]` name, e.g. `"fluorescence"`: its cutoffs replace `[reduce]`'s. By
+                default, the groups' `window`, which must be the same for all of them; `settings["window"]`
+                records it.
             **kwargs: Passed to `run_series` (cutoffs, `photon_energy`, `n_edge`, ...); the
                 catalogue's `[reduce]` values are used for those not given.
         """
@@ -385,11 +437,12 @@ class Catalogue:
         from .series import run_series
 
         groups, scans, rois, labels = self._collect(groups)
+        cutoffs, window = self._window(groups, window, kwargs)
         kwargs = {**self.reduce, "temperatures": self.temperatures, "cache": self.cache,
-                  "exclude_steps": self.exclude_steps, **kwargs}
+                  "exclude_steps": self.exclude_steps, **cutoffs, **kwargs}
         out = run_series(scans, detector or channels.JF, channels.JF_I0 if i0 is None else i0,
                          roi=rois, labels=labels, **kwargs)
-        return self._field_angles(self._provenance(out, groups))
+        return self._field_angles(self._provenance(out, groups, window))
 
     def _collect(self, groups):
         groups = [groups] if isinstance(groups, str) else list(groups)
@@ -411,11 +464,13 @@ class Catalogue:
             raise ValueError(f"no complete run in {', '.join(map(repr, groups))}")
         return groups, scans, rois, labels
 
-    def _provenance(self, out, groups):
+    def _provenance(self, out, groups, window=None):
         out["settings"]["catalogue"] = str(self.path or "")
         out["settings"]["catalogue_sha256"] = self.sha256 or ""
         out["settings"]["catalogue_commit"] = self.commit
         out["settings"]["groups"] = ", ".join(groups)
+        if window is not None:
+            out["settings"]["window"] = window
         return out
 
     def sample_of(self, run):
@@ -504,7 +559,7 @@ class Catalogue:
         return local_coords(hkl, reflection, sample.sample_dict, toward=toward)
 
     def split_series(self, groups, reflection=None, *, toward=(0, 0, 1), axis="x", bins=None, shape="voigt",
-                     detector=None, i0=None, **kwargs):
+                     detector=None, i0=None, window=None, **kwargs):
         """[`split_series`][cristallina_scipp.series.split_series] over catalogue groups.
 
         Without `reflection`, each run's detector projection along `axis` is
@@ -512,21 +567,22 @@ class Catalogue:
         strain and tilts around it with the catalogue's `[samples]` and
         `[[geometry]]` (see [`to_q`][cristallina_scipp.catalogue.Catalogue.to_q])
         and fitted in reciprocal space. `settings` record the catalogue, as for
-        [`series`][cristallina_scipp.catalogue.Catalogue.series], and the reflection.
+        [`series`][cristallina_scipp.catalogue.Catalogue.series], and the reflection; `window` is as there.
         """
         from . import channels
         from .series import split_series
 
         groups, scans, rois, labels = self._collect(groups)
         to_q = None if reflection is None else (lambda run, stack: self.to_q(run, stack, reflection, toward))
+        cutoffs, window = self._window(groups, window, kwargs)
         kwargs = {**self.reduce, "temperatures": self.temperatures, "cache": self.cache,
-                  "exclude_steps": self.exclude_steps, **kwargs}
+                  "exclude_steps": self.exclude_steps, **cutoffs, **kwargs}
         out = split_series(scans, detector or channels.JF, channels.JF_I0 if i0 is None else i0, roi=rois,
                            labels=labels, axis=axis, to_q=to_q, bins=bins, shape=shape, **kwargs)
         if reflection is not None:
             out["settings"]["reflection"] = " ".join(str(i) for i in reflection)
             out["settings"]["toward"] = " ".join(str(i) for i in toward)
-        return self._field_angles(self._provenance(out, groups))
+        return self._field_angles(self._provenance(out, groups, window))
 
 
 def check(path, raw=True) -> tuple[list[str], list[str]]:

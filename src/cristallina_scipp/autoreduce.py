@@ -24,7 +24,8 @@ settings are skipped, so running it again on a run still being measured adds onl
         --window bragg=4.5 --window fluorescence=5.4:6.85 --i0-cutoffs 2 2.5
 
 or every run of catalogue groups, into the catalogue's first `cache` folder that isn't the butler's; `--slurm`
-prints a SLURM job array doing the same, one run per task, instead of running it:
+prints a SLURM job array doing the same, one run per task, instead of running it. The windows are then the
+catalogue's `[windows]`, the ones its series name:
 
     python -m cristallina_scipp.autoreduce --catalogue p2xxxx.toml --group rocking --group trx [--slurm]
 
@@ -249,7 +250,8 @@ def _window(text):
 
 
 def _catalogue_runs(path, groups):
-    """The raw run folders of catalogue groups, and the catalogue's own cache folder to reduce them into."""
+    """The raw run folders of catalogue groups, the catalogue's own cache folder to reduce them into, and its
+    `[windows]`."""
     from .catalogue import Catalogue
 
     cat = Catalogue.load(path)
@@ -258,7 +260,7 @@ def _catalogue_runs(path, groups):
     if out is None:
         raise SystemExit(f"{path}: no `cache` folder of our own to reduce into (only the butler's, or none)")
     runs = sorted({run for g in groups for run in cat.runs(g)})
-    return [cat.scan_path(run).parents[1] for run in runs], out
+    return [cat.scan_path(run).parents[1] for run in runs], out, cat.windows
 
 
 def slurm_job(runs, out, options):
@@ -289,7 +291,8 @@ def main(argv=None):
     parser.add_argument("--group", action="append", default=[], help="catalogue group (repeat for several)")
     parser.add_argument("--slurm", action="store_true", help="print a SLURM job array instead of reducing")
     parser.add_argument("--window", type=_window, action="append", metavar="NAME=LOWER[:UPPER]",
-                        help="energy window in keV, e.g. bragg=4.5 or fluorescence=5.4:6.85 (repeat for several)")
+                        help="energy window in keV, e.g. bragg=4.5 or fluorescence=5.4:6.85 (repeat for several; "
+                             "default: the catalogue's [windows], or bragg=7 fluorescence=5.5:6.8)")
     parser.add_argument("--i0-cutoffs", type=float, nargs="+", default=I0_CUTOFFS, metavar="KEV")
     parser.add_argument("--workers", type=int, default=1, help="runs reduced at once, in separate processes")
     args = parser.parse_args(argv)
@@ -297,7 +300,8 @@ def main(argv=None):
     if args.catalogue:
         if args.run or not args.group:
             parser.error("--catalogue takes --group(s) and no run or out folder")
-        runs, out = _catalogue_runs(args.catalogue, args.group)
+        runs, out, named = _catalogue_runs(args.catalogue, args.group)
+        windows = dict(args.window) if args.window else named or WINDOWS
     elif args.run and args.out:
         runs, out = [args.run], args.out
     else:

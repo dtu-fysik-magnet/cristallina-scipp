@@ -41,3 +41,36 @@ def test_a_default_given_in_two_files_fails_on_load(experiment):
     (experiment / "20-more.toml").write_text("[reduce]\ncutoff = 4.5\n")
     with pytest.raises(ValueError, match=r"reduce.cutoff is also defined in 00-reduce.toml"):
         cs.Catalogue.load(experiment)
+
+
+def test_a_group_names_its_window(experiment):
+    (experiment / "05-windows.toml").write_text("[windows]\nbragg = [7.0]\nwide = [6.0, 9.0]\n")
+    text = (experiment / "10-groups.toml").read_text()
+    (experiment / "10-groups.toml").write_text(text.replace('field_angle = 15.0', 'field_angle = 15.0\nwindow = "wide"'))
+    cat = cs.Catalogue.load(experiment)
+    assert cat.windows == {"bragg": (7.0, None), "wide": (6.0, 9.0)}
+    assert "window" not in cat.labels("field 15deg")
+    wide = cat.series("field 15deg")["settings"]
+    assert wide["cutoff"].value == 6.0 and wide["upper_cutoff"].value == 9.0 and wide["window"] == "wide"
+    assert "window" not in cat.series("field 0deg")["settings"]  # no window: [reduce]'s cutoff
+    chosen = cat.series("field 0deg", window="wide")["settings"]
+    assert chosen["upper_cutoff"].value == 9.0 and chosen["window"] == "wide"
+    with pytest.raises(ValueError, match="different windows"):
+        cat.series(["field 0deg", "field 15deg"])
+    with pytest.raises(ValueError, match="not both"):
+        cat.series("field 15deg", cutoff=5.0)
+    with pytest.raises(ValueError, match=r"window='narrow' is not in \[windows\]"):
+        cat.series("field 0deg", window="narrow")
+    assert cat.stack(74, "field 15deg").coords["y"].sizes["y"] > 0
+
+
+@pytest.mark.parametrize("windows, group, error", [
+    ("wide = [9.0, 6.0]", "", "lower below upper"),
+    ('wide = "6:9"', "", "give \\[lower\\]"),
+    ("wide = [6.0]", 'window = "narrow"', "window = 'narrow' is not in \\[windows\\] \\['wide'\\]"),
+])
+def test_bad_windows_fail_on_load(experiment, windows, group, error):
+    (experiment / "05-windows.toml").write_text(f'[windows]\n{windows}\n[groups."extra"]\nruns = "45"\nroi = "full"\n'
+                                                f"{group}\n")
+    with pytest.raises(ValueError, match=error):
+        cs.Catalogue.load(experiment)

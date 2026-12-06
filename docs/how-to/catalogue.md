@@ -30,6 +30,26 @@ Only what the data files do not record:
     photon_energy = 7.49
     ```
 
+- **`[windows]`** (optional): named energy windows, `[lower]` or `[lower, upper]` in keV. A group's `window` key
+  picks one, and its series use that window's cutoffs instead of `[reduce]`'s `cutoff` and `upper_cutoff`;
+  `cat.series(..., window="fluorescence")` picks one for a call. Autoreduction with `--catalogue` stores a sum for
+  each window, so every name has its sums in the cache. `import-pgroup` writes this table from the pgroup module:
+
+    ```toml
+    [windows]
+    bragg = [4.5]
+    bragg_cutoff_fluorescence = [6.85]
+    fluorescence = [5.4, 6.85]
+
+    [groups."edge scan"]
+    runs = "45"
+    roi = "full"
+    window = "fluorescence"
+    ```
+
+    Groups in one series must use the same window, or give `window=` to the call. A call can't give both a
+    window and `cutoff`/`upper_cutoff`.
+
 - **`[exclude_steps]`** (optional): steps every series leaves out of a run, counting from 0, by run or run range,
   e.g. a step where the beam or a motor misbehaved. A comment says why:
 

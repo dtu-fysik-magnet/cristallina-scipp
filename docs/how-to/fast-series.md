@@ -60,12 +60,12 @@ cache = ["/sf/cristallina/data/p2xxxx/work/reduced", "/sf/cristallina/data/p2xxx
 Fill our cache for the runs of one or more groups:
 
 ```sh
-python -m cristallina_scipp.autoreduce --catalogue catalogue/ --group "energy 0T" \
-    --window bragg=4.5 --window fluorescence=5.4:6.85 --i0-cutoffs 2 2.5
+python -m cristallina_scipp.autoreduce --catalogue catalogue/ --group "energy 0T" --i0-cutoffs 2 2.5
 ```
 
-A series can then use any of these windows and I0 cutoffs. Put the ones your series use in the catalogue's
-[`[reduce]`](catalogue.md#what-goes-in-it) table, so that every series asks for the same ones. Reducing a run takes about as long as one series reading
+It stores a sum for each of the catalogue's [`[windows]`](catalogue.md#what-goes-in-it) (`--window NAME=LOWER[:UPPER]`
+to give others), and I0 at each cutoff. A series can then use any of these windows and I0 cutoffs: name its window
+in its group (`window = "fluorescence"`), and put the rest in `[reduce]`, so that every series asks for the same ones. Reducing a run takes about as long as one series reading
 every pulse from the raw files. Steps already reduced are skipped, so the same command can be rerun while a group
 is still being measured.
 
@@ -77,7 +77,7 @@ from cristallina_scipp.autoreduce import reduce_runs
 
 runs = sorted({run for group in ["energy 0T", "energy 1T"] for run in cat.runs(group)})
 reduce_runs([cat.scan_path(run).parents[1] for run in runs], cat.cache[0],
-            windows={"bragg": (4.5, None), "fluorescence": (5.4, 6.85)}, i0_cutoffs=(2.0, 2.5))
+            windows=cat.windows, i0_cutoffs=(2.0, 2.5))
 ```
 
 Each run goes to its own process, with 2 threads each by default (`threads=`), using the same Python and
