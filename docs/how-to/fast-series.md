@@ -67,7 +67,8 @@ It stores a sum for each of the catalogue's [`[windows]`](catalogue.md#what-goes
 to give others), and I0 at each cutoff. A series can then use any of these windows and I0 cutoffs: name its window
 in its group (`window = "fluorescence"`), and put the rest in `[reduce]`, so that every series asks for the same ones. Reducing a run takes about as long as one series reading
 every pulse from the raw files. Steps already reduced are skipped, so the same command can be rerun while a group
-is still being measured.
+is still being measured. Adding a window to `[windows]` and rerunning reads the frames again but only adds that
+window's sums: the others are kept. Renaming a window changes nothing, since series find sums by their cutoffs.
 
 To reduce several runs at once on the cores you have, e.g. in a Jupyter session with 16 cores, add `--workers 8`,
 or from a notebook:

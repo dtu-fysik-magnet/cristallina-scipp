@@ -82,6 +82,39 @@ def test_reduce_run_skips_steps_already_written(reduced, monkeypatch):
     monkeypatch.setattr(autoreduce, "reduce_step", lambda *a, **k: calls.append(a))
     autoreduce.reduce_run(scan.fname, folder, WINDOWS, i0_cutoffs=(0.6, 0.9))
     assert calls == []  # same files, same settings: nothing to redo
+    renamed = {"elastic": WINDOWS["bragg"], "fluo": WINDOWS["fluorescence"]}
+    autoreduce.reduce_run(scan.fname, folder, renamed, i0_cutoffs=(0.6, 0.9))
+    assert calls == []  # windows are their cutoffs: a new name is not a new window
+    autoreduce.reduce_run(scan.fname, folder, WINDOWS, i0_cutoffs=(0.6, 0.9))
+    with h5py.File(folder / "run0045.h5", "a") as h5:  # as if written with an integer cutoff
+        h5["acq0001"].attrs["i0_cutoffs"] = "[0.6, 0.9]".replace("0.6", "6e-1")
+    autoreduce.reduce_run(scan.fname, folder, WINDOWS, i0_cutoffs=(0.6, 0.9))
+    assert calls == []  # the same numbers, written differently
+
+
+def test_a_new_window_is_added_and_the_others_kept(reduced, monkeypatch):
+    scan, folder = reduced
+    with h5py.File(folder / "run0045.h5") as h5:
+        before = h5["acq0001/fluorescence/value"][()]
+    asked = []
+    step = autoreduce.reduce_step
+    monkeypatch.setattr(autoreduce, "reduce_step", lambda data, windows, *a, **k: asked.append(dict(windows))
+                        or step(data, windows, *a, **k))
+    wider = {"fluorescence": (1.4, 1.9), "bragg": WINDOWS["bragg"]}  # "fluorescence" taken by 1.5-1.8
+    autoreduce.reduce_run(scan.fname, folder, wider, i0_cutoffs=(0.6, 0.9))
+    assert asked and all(w == {"fluorescence": (1.4, 1.9)} for w in asked)  # only the missing one is summed
+    with h5py.File(folder / "run0045.h5") as h5:
+        assert sorted(h5["acq0001"]) == ["bragg", "fluorescence", "fluorescence 1.4-1.9", "i0", "pulse_id",
+                                         "pv_means", "pv_names"]
+        assert np.array_equal(h5["acq0001/fluorescence/value"][()], before)
+    for window, kw in (((1.4, 1.9), dict(cutoff=1.4, upper_cutoff=1.9)), ((1.5, 1.8), KW)):
+        raw = cs.reduce_scan(scan, channels.JF, channels.JF_I0, **{**KW, **kw})
+        cached = cs.reduce_scan(scan, channels.JF, channels.JF_I0, cache=folder, **{**KW, **kw})
+        assert cached.coords["from_cache"].values.all(), window
+        assert sc.allclose(cached.data, raw.data, rtol=sc.scalar(1e-6))
+    asked.clear()
+    autoreduce.reduce_run(scan.fname, folder, wider, i0_cutoffs=(0.6, 0.9))
+    assert asked == []
 
 
 def test_the_command_line(reduced, tmp_path, monkeypatch, capsys):
