@@ -2,7 +2,7 @@
 
 from . import channels
 from .catalogue import Catalogue
-from .plot import plot_curves
+from .plot import plot_curves, plot_views, project
 from .load import ROI, channel, crop, pixel_energies, reduce_scan, roi_intensities, scan_means, step, to_photons
 from .series import add_field_angles, run_metadata, run_overview, run_readings, run_series, scan_state, split_series
 from .series import _version
@@ -30,6 +30,9 @@ __all__ = [
     "split_series", 
     "add_field_angles",
     "plot_curves",
+    "plot_views",
+    "project",
+    "project",
 ]
 
 from . import completion as _completion

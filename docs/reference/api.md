@@ -38,7 +38,7 @@
 
 ::: cristallina_scipp.plot
     options:
-      members: [plot_curves]
+      members: [plot_curves, plot_views, project]
       show_root_heading: false
 
 ## Run series
