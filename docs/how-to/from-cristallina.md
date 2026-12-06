@@ -34,7 +34,9 @@ The analysis notebooks of a beamtime share plotting and fitting helpers (`peak_v
 | `waterfall_vs_energy`, `waterfall_vs` | `plot_curves(series, "mono_energy", offset=0.5)` |
 | `background="bands", bg_height=10, bg_gap=2` | `cat.series(groups, background="bands", n_edge=0)`: the same bands, without the scan-edge line |
 | `RUN_OVERRIDES[run] = dict(exclude_steps=[...])` | the catalogue's [`[exclude_steps]`](catalogue.md#what-goes-in-it) |
-| `frame_viewer`, `slice_2d`, `roi_slices_vs_energy` | `pp.slicer(stack, keep=["y", "x"])`; `pp.plot(crop(stack, roi).sum("y"))` |
+| `slice_2d`, `slice_2d_all` | `stack = cat.stack(run, group)`; [`plot_views(stack, ["step", "y", "x"])`][cristallina_scipp.plot.plot_views] |
+| `roi_slices_vs`, `roi_slices_vs_energy`, `roi_images_vs_energy` | `plot_views({run: cat.stack(run, group) for run in runs}, "y")`, in the order of the dict |
+| `frame_viewer` | `pp.slicer(cat.stack(run, group), keep=["y", "x"], norm="log")` |
 | `integrated_3d`, `stacked_vs`, `runs_overview` | the summary against two of its coordinates; `cat.overview()` |
 | `get_scan_energy`, `get_scan_field`, `get_scan_temp`, `plot_pv_vs_scan` | the series' coordinates and `series["readings"]`; [`run_readings`][cristallina_scipp.series.run_readings] |
 | `data_cache`, `load_stacks` | the catalogue's [caches](fast-series.md) |
