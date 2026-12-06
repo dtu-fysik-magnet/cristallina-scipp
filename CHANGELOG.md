@@ -11,6 +11,9 @@ in an existing notebook or catalogue.
 
 ### Added
 
+- Rerunning `autoreduce` with other windows adds the sums of windows a step lacks and keeps those it has,
+  instead of reducing the step again from scratch; windows are matched by their cutoffs, so renaming one redoes
+  nothing. A sum whose name is taken by other cutoffs is stored as `name lower-upper`.
 - A catalogue's `[windows]` table names energy windows (`fluorescence = [5.4, 6.85]`, `bragg = [4.5]`), and a
   group's `window` key picks one: its series, split series and stacks use that window's cutoffs instead of
   `[reduce]`'s, and `settings["window"]` records it. `cat.series(..., window=...)` picks one for a call; groups with

@@ -18,7 +18,9 @@ small file per run instead of every frame and PV file. Give the folder to `reduc
 catalogue's `cache` key, before or instead of the butler's cache: `cache=[ours, "<pgroup>/work/cachedir"]`.
 
 Reduce a run, e.g. as a SLURM job once it has finished; steps already written from the same files with the same
-settings are skipped, so running it again on a run still being measured adds only the new steps:
+settings are skipped, so running it again on a run still being measured adds only the new steps. A rerun with
+another window adds that window's sums to the steps and keeps the others; windows are told apart by their cutoffs,
+not their names:
 
     python -m cristallina_scipp.autoreduce /sf/cristallina/data/<pgroup>/raw/run0045 <out> \\
         --window bragg=4.5 --window fluorescence=5.4:6.85 --i0-cutoffs 2 2.5
@@ -89,19 +91,33 @@ def _sources(files):
 
 
 def reduce_run(scan_json, out_dir, windows=WINDOWS, detector=channels.JF, i0=channels.JF_I0, i0_cutoffs=I0_CUTOFFS):
-    """Reduce every step of a run not yet in `<out_dir>/<run>.h5` from the same files; returns that file's path."""
+    """Reduce every step of a run not yet in `<out_dir>/<run>.h5` from the same files; returns that file's path.
+
+    A step written before from the same files, detectors and I0 cutoffs keeps its sums: only windows whose cutoffs
+    it lacks are added, reading its frames once more, and nothing is redone when it has them all. Windows are
+    matched by their cutoffs, as series find them; a renamed window is not new. A step whose files or other
+    settings changed is reduced again from scratch.
+    """
     scan = SFScanInfo(str(scan_json))
     run = Path(scan_json).parents[1].name
     out = Path(out_dir) / f"{run}.h5"
     out.parent.mkdir(parents=True, exist_ok=True)
-    settings = {"windows": json.dumps(windows), "i0_cutoffs": json.dumps(list(i0_cutoffs)), "detector": detector,
-                "i0": i0}
+    settings = {"i0_cutoffs": json.dumps([float(c) for c in i0_cutoffs]), "detector": detector, "i0": i0}
     pvs = [pv for pv, _ in _reading_pvs(_pv_names(_first_pv_step(scan.files))).values()]
     with h5py.File(out, "a") as h5:
         for i, files in enumerate(scan.files):
             name, sources = step_key(files)[2], _sources(files)
             old = h5.get(name)
-            if old is not None and all(old.attrs[k] == v for k, v in {**settings, "sources": sources}.items()):
+            if old is not None and _same(old.attrs, {**settings, "sources": sources}):
+                stored = _stored_windows(old)
+                missing = {w: c for w, c in windows.items() if _cutoffs(c) not in stored.values()}
+                if not missing or old["i0"].shape[-1] == 0:  # all there, or no pulse to sum
+                    continue
+                with _open(scan, i, (detector, i0)) as data:
+                    result = reduce_step(data, missing, detector, i0, i0_cutoffs)
+                _store_windows(old, result["sums"], missing)
+                old.attrs.update(windows=json.dumps(_stored_windows(old)), version=_version())
+                h5.flush()
                 continue
             with _open(scan, i, (detector, i0)) as data:
                 result = reduce_step(data, windows, detector, i0, i0_cutoffs)
@@ -109,16 +125,44 @@ def reduce_run(scan_json, out_dir, windows=WINDOWS, detector=channels.JF, i0=cha
             if old is not None:
                 del h5[name]
             group = h5.create_group(name)
-            for w, image in result["sums"].items():
-                if image is not None:
-                    d = _store(group, w, image)
-                    d.attrs.update(lower=windows[w][0], upper=np.nan if windows[w][1] is None else windows[w][1])
+            _store_windows(group, result["sums"], windows)
             group["i0"], group["pulse_id"] = result["i0"], result["pulse_id"]
             group["i0"].attrs["cutoffs"] = list(i0_cutoffs)
             group["pv_names"], group["pv_means"] = list(means), list(means.values())
-            group.attrs.update(settings, sources=sources, version=_version())
+            group.attrs.update(settings, windows=json.dumps(_stored_windows(group)), sources=sources,
+                               version=_version())
             h5.flush()  # a reader sees each step as soon as it is written
     return out
+
+
+def _same(attrs, settings):
+    """Whether a step was written with these settings; I0 cutoffs compared as numbers, so 2 and 2.0 agree."""
+    if "i0_cutoffs" not in attrs:
+        return False
+    stored = json.dumps([float(c) for c in json.loads(attrs["i0_cutoffs"])])
+    return all((stored if k == "i0_cutoffs" else attrs.get(k)) == v for k, v in settings.items())
+
+
+def _cutoffs(window):
+    lower, upper = window
+    return [float(lower), None if upper is None else float(upper)]
+
+
+def _stored_windows(group):
+    """`{dataset name: [lower, upper or None]}` of the window sums a step holds."""
+    return {name: _cutoffs((d.attrs["lower"], None if np.isnan(d.attrs["upper"]) else d.attrs["upper"]))
+            for name, d in group.items() if "lower" in d.attrs}
+
+
+def _store_windows(group, sums, windows):
+    """Each window's sum in `group`, under its name, or `name lower-upper` if a sum with other cutoffs has it."""
+    for w, image in sums.items():
+        if image is None:
+            continue
+        lower, upper = windows[w]
+        name = w if w not in group else f"{w} {lower}-{'' if upper is None else upper}"
+        d = _store(group, name, image)
+        d.attrs.update(lower=lower, upper=np.nan if upper is None else upper)
 
 
 def reduce_runs(runs, out_dir, windows=WINDOWS, detector=channels.JF, i0=channels.JF_I0, i0_cutoffs=I0_CUTOFFS,
