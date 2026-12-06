@@ -18,7 +18,7 @@
 
 ::: cristallina_scipp.autoreduce
     options:
-      members: [reduce_run, reduce_step, ReducedCache]
+      members: [reduce_run, reduce_runs, reduce_step, ReducedCache]
       show_root_heading: false
 
 ## Run catalogue

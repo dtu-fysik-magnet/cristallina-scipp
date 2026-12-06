@@ -32,6 +32,7 @@ The analysis notebooks of a beamtime share plotting and fitting helpers (`peak_v
 | `..., n_peaks=2` | `cat.series(groups, n_peaks=2)`: `center_p0`, `center_p1`, ... with `p0` at the lowest readback |
 | `elastic_plot_run`, `plot_runs_vs_energy`, `plot_runs_vs_field`, `plot_runs_vs` | [`plot_curves(series, "mono_energy")`][cristallina_scipp.plot.plot_curves], coloured by any run value |
 | `waterfall_vs_energy`, `waterfall_vs` | `plot_curves(series, "mono_energy", offset=0.5)` |
+| `background="bands", bg_height=10, bg_gap=2` | `cat.series(groups, background="bands", n_edge=0)`: the same bands, without the scan-edge line |
 | `RUN_OVERRIDES[run] = dict(exclude_steps=[...])` | the catalogue's [`[exclude_steps]`](catalogue.md#what-goes-in-it) |
 | `frame_viewer`, `slice_2d`, `roi_slices_vs_energy` | `pp.slicer(stack, keep=["y", "x"])`; `pp.plot(crop(stack, roi).sum("y"))` |
 | `integrated_3d`, `stacked_vs`, `runs_overview` | the summary against two of its coordinates; `cat.overview()` |

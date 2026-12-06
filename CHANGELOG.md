@@ -26,6 +26,13 @@ in an existing notebook or catalogue.
 - Tab completion of group names in Jupyter and IPython: `cat.series("en<TAB>`, also in `split_series`, `runs`,
   `labels` and `overview` and inside a list of groups. It is registered when `cristallina_scipp` is imported in an
   IPython session. ROI and group names already complete in `cat.rois["<TAB>` and `cat.groups["<TAB>`.
+- `run_series(..., background="bands")` (and `cat.series`) subtracts a background from bands beside the ROI, as the
+  beamline notebooks' `background="bands"`: at each step, the mean pixel of `bg_height` rows `bg_gap` rows above and
+  below the ROI, times its pixel count, with its counting error. Add `n_edge=0` to leave out the scan-edge line, as
+  they do. `reduce_scan(..., clip_roi=True)` cuts an ROI at the detector's edge instead of failing.
+- `autoreduce.reduce_runs(runs, out, ...)` and `--workers N` reduce several runs at once in separate processes,
+  e.g. from a notebook, with the same Python and cristallina-scipp. A `--slurm` job puts the cristallina-scipp that
+  printed it on `PYTHONPATH`.
 
 ### Fixed
 

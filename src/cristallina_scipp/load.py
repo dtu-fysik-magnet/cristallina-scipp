@@ -215,6 +215,7 @@ def reduce_scan(
     max_pulses=None,
     cache=None,
     steps=None,
+    clip_roi=False,
 ) -> sc.DataArray:
     """Pulse-summed detector image per scan step, dims `(step, y, x)`.
 
@@ -251,6 +252,8 @@ def reduce_scan(
             so an ROI does not make reading faster, but this does: e.g. 5 of
             100 pulses for a quick look while setting up. `n_pulses` records
             how many were used.
+        clip_roi: Cut the ROI at the detector's edge instead of failing, e.g. for background bands beside an
+            ROI near the edge; the `y` and `x` coords say which pixels were summed.
         steps: Step indices to reduce, in order (default: all). The other steps' files are not opened, so a step
             whose files are missing or broken can be left out.
         cache: Step sums computed already, read instead of the raw frames where
@@ -329,7 +332,7 @@ def reduce_scan(
     values = np.stack([np.full(shape, np.nan) if im is None else im for im in images])
     _, ny, nx = values.shape
     y0, x0 = rows.start or 0, cols.start or 0
-    if roi is not None and (rows.stop - y0, cols.stop - x0) != (ny, nx):
+    if roi is not None and not clip_roi and (rows.stop - y0, cols.stop - x0) != (ny, nx):
         raise ValueError(f"ROI {getattr(roi, 'name', None) or roi} reaches past the detector's edge "
                          f"({ny} x {nx} pixels of it are on the detector)")
     coords = {
